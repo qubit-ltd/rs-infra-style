@@ -150,9 +150,10 @@ explicit review coverage. Conventional test-support directories require an
 explicit exception or semantic confirmation rather than an assumed exemption.
 
 The report binds the analyzer version, all read source/configuration bytes, and
-standard authority to SHA-256 digests. `--standards` must match the seven-document
-snapshot embedded in this binary; a newer authority requires a matching analyzer
-release. Project rustfmt is invoked through its configured installed toolchain,
+standard authority to SHA-256 digests. `--standards` must match the complete
+`doc/style-standard/` directory embedded at build time. When the authority
+changes, build or install an analyzer from a revision with the matching snapshot.
+Project rustfmt is invoked through its configured installed toolchain,
 using stdin and `skip_children=true`; it never rewrites source. Import order is
 compared against rustfmt rather than simulated with a string sort. Detailed
 coverage and limitations are documented in [the analyzer contract](doc/analyzer.md).

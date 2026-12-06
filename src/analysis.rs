@@ -69,34 +69,11 @@ pub(crate) fn digest(bytes: impl AsRef<[u8]>) -> String {
 /// loader.
 #[must_use]
 pub fn supported_standards_digest() -> String {
-    let documents = [
-        ("README.md", include_str!("../doc/style-standard/README.md")),
-        (
-            "alignment-design.md",
-            include_str!("../doc/style-standard/alignment-design.md"),
-        ),
-        ("consumption.md", include_str!("../doc/style-standard/consumption.md")),
-        (
-            "development-validation.md",
-            include_str!("../doc/style-standard/development-validation.md"),
-        ),
-        (
-            "readme-structure.md",
-            include_str!("../doc/style-standard/readme-structure.md"),
-        ),
-        (
-            "rust-coding-standard.md",
-            include_str!("../doc/style-standard/rust-coding-standard.md"),
-        ),
-        (
-            "rust-file-header.md",
-            include_str!("../doc/style-standard/rust-file-header.md"),
-        ),
-    ];
+    const DOCUMENTS: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/style-standard.rs"));
     snapshot_map_digest(
-        documents
-            .into_iter()
-            .map(|(name, text)| (name.to_owned(), digest(text)))
+        DOCUMENTS
+            .iter()
+            .map(|&(name, bytes)| (name.to_owned(), digest(bytes)))
             .collect(),
     )
 }

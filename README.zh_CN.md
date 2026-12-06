@@ -125,8 +125,9 @@ rs-infra-style analyze --project . --files-from /tmp/rust-source-list.json \
 目录须有明确例外或语义确认，不能仅按目录名自动判定豁免。
 
 报告通过 SHA-256 摘要绑定分析器版本、实际读取的源码和配置及规范版本。
-`--standards` 必须与二进制内嵌的七份规范文档一致；规范升级后须使用匹配的
-分析器版本。程序通过项目配置的已安装工具链运行 rustfmt，使用 stdin 和
+`--standards` 必须与构建时内嵌的完整 `doc/style-standard/` 目录一致。
+规范更新后，请从包含匹配快照的版本构建或安装分析器。
+程序通过项目配置的已安装工具链运行 rustfmt，使用 stdin 和
 `skip_children=true`，不会写回源码；import 排序以 rustfmt 为准，不使用字符串
 排序模拟。详细覆盖与边界见[分析器协议](doc/analyzer.md)。
 
