@@ -1,0 +1,4 @@
+interface:
+  display_name: "Reviewing Rust Code Style"
+  short_description: "Review Rust by source, test, bench, and fuzz role"
+  default_prompt: "Use $reviewing-rust-code-style to review project-maintained Rust source, tests, benchmarks, fuzz targets, headers, and Rustdoc."

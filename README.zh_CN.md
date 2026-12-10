@@ -9,11 +9,11 @@
 
 检查 Qubit 项目的 Rust 格式和确定性源码风格规则。
 
-本工具随附的 Rust 风格权威标准位于
-[`doc/style-standard/`](doc/style-standard/)。该目录同步自
-`reviewing-rust-code-style` skill，包含编码规范、Rust 文件头模板和双语
-README 结构。检查器是机械门禁，只报告能够根据项目文件确定证明的违规；
-语义、性能、所有权和测试质量仍由完整 skill 审查判断。
+Qubit 的 Rust 编码规范、文件头模板和双语 README 结构以
+[`doc/style-standard/`](doc/style-standard/) 为准。原生检查器报告能从项目文件
+确认的违规。需要用 Codex 做语义审查和修正时，在项目根目录执行
+`./update-infra.sh`，再运行 `./.infra/bin/rust-style-review.sh --dry-run` 预览
+待审文件。审查模式和会话恢复方式见[审查指南](review/cli-scripts/rust-style-review.md)。
 
 ## 安装
 

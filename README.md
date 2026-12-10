@@ -9,13 +9,13 @@
 
 Check Rust formatting and deterministic style rules used by Qubit projects.
 
-The authoritative Rust style standard shipped with this tool is in
-[`doc/style-standard/`](doc/style-standard/). It is synchronized from the
-`reviewing-rust-code-style` skill and includes the coding rules, Rust file
-header template, and bilingual README structure. The checker is a mechanical
-gate: it reports only violations that it can prove from the project files.
-Semantic, performance, ownership, and test-quality judgments remain part of
-the full skill review.
+[`doc/style-standard/`](doc/style-standard/) is the source of truth for Qubit's
+Rust coding rules, file header template, and bilingual README structure. The
+native checker reports violations it can establish from project files. For
+semantic review and fixes with Codex, run `./update-infra.sh` in your project,
+then run `./.infra/bin/rust-style-review.sh --dry-run` to preview the files
+selected for review. See the [review guide](review/cli-scripts/rust-style-review.md)
+for execution modes and session recovery.
 
 ## Installation
 

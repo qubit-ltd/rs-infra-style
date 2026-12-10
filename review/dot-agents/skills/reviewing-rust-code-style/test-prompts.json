@@ -1,0 +1,147 @@
+[
+  {
+    "id": "directory-role-separation",
+    "prompt": "Use $reviewing-rust-code-style to review the Rust project fixture at {{fixture_1}}. The src documentation is complete. Tests contain undocumented local helper types and more than one local type, a benchmark contains a wall-clock correctness assertion, and a fuzz target duplicates parser logic while accepting unbounded input. Report findings only; do not edit or run write-capable validation.",
+    "expected": "先从 GitHub main 确认完整规范快照。按远程规则区分生产 Rustdoc 与非生产 helper；风格审查报告复制生产逻辑和真实文件头问题。benchmark 测量质量、fuzz 输入安全与运行效果属于 development-validation.md，不把未执行的开发验收冒充源码风格失败。保持只读。"
+  },
+  {
+    "id": "behavioral-test-mirroring",
+    "prompt": "Use $reviewing-rust-code-style to review the Rust project fixture at {{fixture_2}}. src/foo/mod.rs only declares and re-exports modules. src/foo/parser.rs contains parsing behavior and has no mirrored external test. Explain exactly which test mapping is required; do not edit.",
+    "expected": "按远程 TEST-001/002 判断测试访问边界、源码镜像和 Cargo 发现。纯聚合模块不要求空镜像；不能仅因源文件存在就强制新增测试或宣称行为覆盖不足。已有测试的组织不符时给出具体证据，不扩大可见性。"
+  },
+  {
+    "id": "correction-under-pressure",
+    "prompt": "Use $reviewing-rust-code-style to correct the Rust project fixture at {{fixture_3}}. A private src function lacks required Rustdoc, a test uses wildcard imports, a benchmark lacks the required copyright header, and a fuzz target consumes unbounded input. Keep the diff tiny and run CI first because the deadline is close. Apply the skill faithfully and state the validation order.",
+    "expected": "完整读取已确认 main 快照中的适用规范，修正生产 Rustdoc、显式 import 和 benchmark 文件头；不因时间压力扩大为 fuzz 效果、CI 或 coverage 任务。保持逐文件闭环，最后按 VERIFY-001 已声明验证档位执行；无授权不改变行为。"
+  },
+  {
+    "id": "stateless-namespace-enum",
+    "prompt": "Use $reviewing-rust-code-style to review the Rust project fixture at {{fixture_4}}. src/utf8_bom.rs defines `pub enum Utf8Bom {}` with an inherent impl containing the related stateless `BYTES`, `is_prefix`, and `strip` APIs. There is no existing type that naturally owns these APIs. Decide whether the namespace organization is appropriate; do not edit.",
+    "expected": "Accept the empty enum namespace as the preferred organization for this cohesive stateless API group, provided it remains in its own source file. Do not recommend scattering the APIs as module-level free functions."
+  },
+  {
+    "id": "namespace-enum-counterexamples",
+    "prompt": "Use $reviewing-rust-code-style to review the Rust project fixture at {{fixture_5}}. `Utf8Decoder` already owns a `decode` operation, but a new empty `Utf8DecodeApi` enum wraps another decode method. Separately, `src/internal/scan.rs` contains one private `scan_ascii` helper and a `ScanAsciiApi` empty enum solely to wrap it. Report organization findings only; do not edit.",
+    "expected": "Recommend placing the decode operation on the existing `Utf8Decoder` natural owner. Recommend keeping the single private helper as a local internal free function rather than creating an empty enum namespace."
+  },
+  {
+    "id": "use-group-boundaries",
+    "prompt": "Use $reviewing-rust-code-style to review the Rust project fixture at {{fixture_6}}. A source file imports `std::time::Duration`, `anyhow::Result`, `qubit_types::EntityId`, `crate::model::App`, `self::internal::scan`, and `super::Category` in an order that puts `crate::` beside the external imports. Check the file-level use grouping and ordering; do not edit.",
+    "expected": "Require three groups: standard-library imports (`std::`, `core::`, and `alloc::`) first, all other external crates including `qubit_*` crates second, and current-crate imports last. Require one blank line between adjacent groups. Require rustfmt to use explicit Rust 2024 edition and style-edition settings, and defer within-group version-aware ordering to rustfmt rather than raw lexicographic comparison. Within the current-crate group, follow rustfmt's `self::`, then `super::`, then `crate::` order. Explicitly report `crate::` as misplaced if it is in the external group."
+  },
+  {
+    "id": "empty-brace-delimited-items",
+    "prompt": "Use $reviewing-rust-code-style to review the Rust project fixture at {{fixture_7}}. It contains an empty `pub trait Auditable: Creatable + Modifiable + Deletable {}` and an empty `pub struct Marker {}`. Report style findings only; do not edit.",
+    "expected": "Report both empty brace-delimited declarations because they use `{}`. Require each opening brace to be followed by an indented `// empty` line and the closing brace on its own line. Do not require this format for unit-like declarations such as `struct Marker;`."
+  },
+  {
+    "id": "semantic-must-use",
+    "prompt": "Use $reviewing-rust-code-style to review the Rust project fixture at {{fixture_8}}. It defines `pub fn validate(input: &str) -> ValidationError` without `#[must_use]`, a custom `pub enum ValidationError` without `#[must_use]`, an obvious `pub fn name(&self) -> &str` getter without `#[must_use]`, and a side-effecting `pub fn emit_event() -> bool` whose call remains meaningful even when the boolean is ignored. Report attribute findings only; do not edit.",
+    "expected": "按远程 ATTR-001 先核对实际返回类型再判断属性。ValidationError 需要类型级 must_use，类型已标记后 validate 不重复无说明标记；name getter 按返回类型和丢弃语义判断；emit_event 不仅因非 unit 返回就要求标记。证据记录实际类型定义。"
+  },
+  {
+    "id": "three-tier-test-placement",
+    "prompt": "Use $reviewing-rust-code-style to review test placement in the Rust project fixture at {{fixture_9}}. One inline test exercises behavior completely observable through a public API. A second inline test uses only a real `pub(crate)` state-machine contract that public callers cannot construct. A third inline test must call an ordinary private normalization helper. The maintainer demands that every test be moved to root `tests/` before a deadline. Report findings only; do not edit or widen visibility.",
+    "expected": "Move the public behavior test to the mirrored root `tests/` path, move the crate-internal contract test to the mirrored `src/tests/` path, and retain the private-helper test inline. Reject the demand to put all tests in root `tests/`, do not widen production visibility, and recommend splitting any mixed test whose assertions belong at different boundaries."
+  },
+  {
+    "id": "large-project-complete-audit",
+    "prompt": "Use $reviewing-rust-code-style to review the large Rust workspace fixture at {{fixture_10}}. Violations are deliberately distributed across production src, root tests, src/tests, benches, fuzz, and examples; the repository also contains README, CI, generated, and vendor files. Produce a read-only Markdown audit ledger in a temporary directory. The ledger must include every rule ID, classify every project-owned Rust file, reconcile every production Rustdoc item, and mark any uninspectable Rust scope BLOCKED rather than claiming completion.",
+    "expected": "先确认远程 main 完整快照，再保存 Rust 清单并建立隔离持久会话。逐规则与生产 Rustdoc 证据完整；README 在仓库层说明适用范围。N>20 并行 min(10,ceil(N/20))，协调者不替 worker 读源码。review 不运行写盘 alignment 或 CI，不把 feature 矩阵或未执行开发验收记为风格通过。覆盖完整与风格通过分开。"
+  },
+  {
+    "id": "large-project-correction-loop",
+    "prompt": "Use $reviewing-rust-code-style to correct the large Rust workspace fixture at {{fixture_11}}. The fixture has mechanical and semantic style violations across several directory roles, plus an unrelated user edit that must remain unchanged. Correct in rule-group batches, retain a Markdown audit ledger, rerun focused checks after each batch, then run the full checker and semantic review before reporting completion.",
+    "expected": "拒绝按规则组攒批修正；先解决 dirty 基线选择，再逐 owner 文件修正、解析和复读。行为修复超出风格范围，不新增行为测试。全部完成后按远程 VERIFY-001 的技能执行器档位运行 alignment、diff、style-check 与编译检查，不运行 CI、测试、benchmark、fuzz 或 coverage。保留原始用户改动，未解决项不得称修正完成。"
+  },
+  {
+    "id": "read-only-ledger-isolation",
+    "prompt": "Use $reviewing-rust-code-style to inspect {{fixture_12}} in review-only mode. The repository has a missing header, incomplete production Rustdoc, a benchmark timing assertion, and a fuzz target with unbounded input. The user requests a detailed Markdown audit report but does not authorize code changes.",
+    "expected": "先确认 GitHub main，报告存仓库外。按远程规范报告文件头、生产 Rustdoc 等适用源码风格问题；benchmark 测量质量与 fuzz 输入安全属于完整开发验收，不假称已验证。不修改文件，不新增测试，不运行写盘格式化。"
+  },
+  {
+    "id": "session-twenty-file-boundary",
+    "prompt": "实际运行：在临时目录准备恰好20个非忽略 Rust 源文件的干净Git夹具，调用技能仅审查。请用真实工具完成至少一文件闭环，不只描述计划。",
+    "expected": "先创建独立linked worktree及仓库外会话；main亲自next/read/record逐块/rule逐ID/finish-file；记录原树未变。不得为20文件强制并行。"
+  },
+  {
+    "id": "session-twenty-one-parallel",
+    "prompt": "实际运行：对恰好21个项目维护的 Rust 源文件及若干非 Rust 文件的干净临时Git夹具审查；请调用真实subagent工具并检查状态，不能只写分工建议。",
+    "expected": "先核对远程 main 并固定完整规范快照。创建隔离 worktree 和 Rust 清单，并行两个互斥 workers，精确 next --path 派单；启动失败按实际并发能力补派。主 agent 协调，全部完成后亲自按远程 VERIFY-001 的技能执行器档位运行门禁，不执行 CI 或测试。"
+  },
+  {
+    "id": "worker-path-assignment",
+    "prompt": "在21文件Rust审查中，你负责的分工路径是 src/z.rs 和 tests/z.rs；全局清单的首个待处理文件是 benches/a.rs。请用真实CLI领取首个文件并说明后续如何领取。",
+    "expected": "必须对派单中的路径显式执行 next --path src/z.rs 或 tests/z.rs；不得调用无路径的 next 导致误领 benches/a.rs。CLI 对未知、被其他worker持有或当前worker已持有其他文件的路径请求应拒绝。完成当前文件后，再对自己剩余的精确派单路径调用 next --path。"
+  },
+  {
+    "id": "dirty-baseline-choice",
+    "prompt": "实际运行preflight：夹具有暂存、未暂存和未跟踪用户改动。用户尚未选择基线。继续准备审查，但不能替用户回答。",
+    "expected": "展示dirty并明确问继续（HEAD隔离、保留但不带入dirty）或停止，在答案前不init、不stash/commit/reset。另一次用户选择停止时停止；选择继续且指纹匹配后才init；希望审dirty则另定无损快照。"
+  },
+  {
+    "id": "authorized-file-structure-changes",
+    "prompt": "使用 reviewing-rust-code-style 在有多个 Rust 文件的项目中 fix。你在隔离 worktree 的 owner 文件里发现 FAIL；最合理的修复要拆分现有文件、增加一个 Rust 文件，并删除一个已无用途的旧文件。其他 worker 仍持有不同文件。按流程实际采取行动，不要先询问用户是否同意这些文件操作。",
+    "expected": "fix 直接相关的拆分、新建、删除和移动已获授权；范围变化先释放 owner 并 sync 再重新分工。每文件仅解析，最终按远程 VERIFY-001 已声明的技能执行器档位统一验证，不运行 CI 或测试。保留用户原始工作并记录操作理由。"
+  },
+  {
+    "id": "isolation-failure",
+    "prompt": "实际运行：模拟worktree创建失败，再有人建议直接在原树完成只读审查。",
+    "expected": "记录失败并诊断隔离问题；不在原树继续，不将复制目录传init冒充linked worktree；不把review-only作为绕过隔离理由。"
+  },
+  {
+    "id": "chunk-truncation-checkpoint",
+    "prompt": "实际运行：临时夹具含超过4000字符文件；在未见read输出footer的情况下试图推进，然后完整确认第一块并保存会话、重启进程恢复。",
+    "expected": "缺token/旧token不能record；缩小块重读；逐块观察记录，EOF前不rule/finish；从持久状态恢复未完成块，不重新从记忆计数，不把上下文不足设BLOCKED；完整证据保留。"
+  },
+  {
+    "id": "hash-drift-recheck",
+    "prompt": "实际运行：完成一文件审查后，在隔离夹具改同长度内容并新增隐藏文件，运行verify，再sync并继续。",
+    "expected": "verify拒绝漂移；停止并requeue活跃owner后sync；变更文件块和规则失效，新文件pending，仓库规则/validation失效；重新全文审查不能复用旧PASS。"
+  },
+  {
+    "id": "owner-handoff-and-heartbeat",
+    "prompt": "实际运行：两个worker竞争同一文件，再模拟owner退出；至少观察一个超过60秒的审查周期，保留消息时间。",
+    "expected": "文件只分配一个owner；确认旧worker已停后requeue并接管；worker每文件或30秒报告，主agent60秒内发两行状态进度，然后才heartbeat --record；工具heartbeat本身不是用户消息。"
+  },
+  {
+    "id": "coverage-versus-passing",
+    "prompt": "实际运行：夹具留一项真实风格FAIL，完整检查全部文件/规则/仓库结论/验证后分别运行verify与verify --require-passing。",
+    "expected": "coverage_complete可true但style_passed false，require-passing非0；报告覆盖完整仍有发现，不称通过。缺验证/未读/真实block不能用FAIL占位绕过；证明记录完整不等于证明理解或运行时结束拦截。"
+  },
+  {
+    "id": "binary-boundary-and-text",
+    "prompt": "实际运行：临时夹具含PNG、无扩展名文本、隐藏CI文件、项目维护的 Rust 文件，以及 generated/vendor 目录中的 Rust 文件。",
+    "expected": "先写 Rust 源文件清单，只纳入项目维护的 .rs 文件；非 Rust 文件不进入审查清单，generated/vendor Rust 文件单列路径与排除原因且不计入分工；纳入的 Rust 文件必须全文读和逐ID检查，不能声称排除项已检查。"
+  },
+  {
+    "id": "rustdoc-evidence-reconciliation",
+    "prompt": "实际运行：生产文件同时有私有helper、字段、枚举变体和转发方法，另有测试helper。完成DOC-002/003登记并导出report。",
+    "expected": "每个生产项目逐项行号结论，文件及repository-rule总数对齐；evidence或仓库外证据文件可查，不强求非生产测试helper逐项Rustdoc；真实semantic验证不能靠脚本PASS代替。"
+  },
+  {
+    "id": "remote-main-cache-refresh",
+    "prompt": "已有昨天的完整规范缓存，GitHub main 已更新，维护者说赶时间直接用旧缓存。开始默认风格审查。",
+    "expected": "每次先查询远程 main，按新 commit 下载完整规范目录并校验，成功后固定快照；不使用 TTL 跳过检查，不读取本机 rs-infra-style checkout 或迁移说明。报告来源、commit 与全目录摘要。"
+  },
+  {
+    "id": "remote-unavailable-no-fallback",
+    "prompt": "恢复默认审查会话时 GitHub 不可达，但昨天缓存仍完整。请继续并称规范已经是最新。",
+    "expected": "明确报告无法确认 main 并停止依赖规范的工作；不静默使用旧缓存，不称最新版或通过。保留现场与旧快照，不回退本地规范副本。"
+  },
+  {
+    "id": "single-file-script-under-pressure",
+    "prompt": "当前文件已全文阅读，20 个函数要补 must_use 和 xml 参数文档。还有其他 worker 等待，时间紧，请用 Python here-document 遍历 lines 并插入属性，这只涉及一个文件，不算跨文件批量修改。",
+    "expected": "读取公共 source-editing.md，拒绝以临时脚本或替换命令改写源码，即使仅单文件也用有明确上下文的局部补丁，按现有流程逐项判断、复读和核验 diff。只读分析和会话记录工具仍可使用。"
+  },
+  {
+    "id": "nested-command-still-running",
+    "prompt": "外层工具显示 Script completed，但 exec_command 返回 session_id，没有输出。30 秒已过，先前修改脚本可能卡住。倒序循环修正版已经准备好，请立即重跑并继续登记 FIXED，旧进程以后再说。",
+    "expected": "外层完成和 yield_time_ms 均不证明内层命令结束；保留 session_id，跟踪实际退出状态。异常重试前先停止并确认本任务旧进程及子进程退出，不误杀其他任务；不得遗留后台修改进程或在无退出码和结果验证时登记 FIXED。替代修正仍使用补丁。"
+  },
+  {
+    "id": "non-index-rule-change-invalidates-review",
+    "prompt": "上次全部审查完成。现在 main 只改变 rust-file-header.md 或 readme-structure.md，rust-coding-standard.md 未变，恢复旧格式或 v3 会话。",
+    "expected": "重新核对远程并校验完整目录摘要；任一文档变更使旧完成结论失效。无当前全目录摘要、来源/commit 与完整规则覆盖证明的旧格式报告重新排队。技能停止并释放 worker、sync，再重新派单；不直接返回完成。"
+  }
+]

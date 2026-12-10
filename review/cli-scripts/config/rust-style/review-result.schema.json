@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Rust style review result for one main file",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "main_file",
+    "rules",
+    "inline_tests",
+    "read_paths",
+    "changed_paths",
+    "unresolved",
+    "validations"
+  ],
+  "properties": {
+    "main_file": { "$ref": "#/$defs/path" },
+    "rules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "status", "evidence"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "status": { "enum": ["PASS", "FAIL", "FIXED", "N/A"] },
+          "evidence": { "$ref": "#/$defs/evidence" }
+        }
+      }
+    },
+    "inline_tests": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "function", "line", "conclusion", "access_boundary_evidence"],
+        "properties": {
+          "path": { "$ref": "#/$defs/path" },
+          "function": { "type": "string", "minLength": 1 },
+          "line": { "type": "integer", "minimum": 1 },
+          "conclusion": {
+            "enum": ["MOVE_TO_ROOT_TESTS", "MOVE_TO_SRC_TESTS", "KEEP_INLINE"]
+          },
+          "access_boundary_evidence": { "$ref": "#/$defs/evidence" }
+        }
+      }
+    },
+    "read_paths": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/path" }
+    },
+    "changed_paths": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "change", "reason"],
+        "properties": {
+          "path": { "$ref": "#/$defs/path" },
+          "change": {
+            "enum": ["ADDED", "MODIFIED", "DELETED", "MOVED_FROM", "MOVED_TO"]
+          },
+          "reason": { "$ref": "#/$defs/evidence" }
+        }
+      }
+    },
+    "unresolved": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "path", "evidence"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "path": { "$ref": "#/$defs/path" },
+          "evidence": { "$ref": "#/$defs/evidence" }
+        }
+      }
+    },
+    "validations": {
+      "description": "实际执行命令的审计历史；合并后的全项目 alignment 和编译器纯语法检查由调度器单独记录。真实未解决风格项是有效审阅结果；项目构建或依赖失败不作为单文件风格结论。",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["command", "exit_code", "evidence"],
+        "properties": {
+          "command": { "type": "string", "minLength": 1 },
+          "exit_code": { "type": "integer" },
+          "evidence": { "$ref": "#/$defs/evidence" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "path": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?:[^./\\\\\\r\\n:\\x00][^/\\\\\\r\\n:\\x00]*|\\.[^./\\\\\\r\\n:\\x00][^/\\\\\\r\\n:\\x00]*|\\.\\.[^/\\\\\\r\\n:\\x00]+)(?:/(?:[^./\\\\\\r\\n:\\x00][^/\\\\\\r\\n:\\x00]*|\\.[^./\\\\\\r\\n:\\x00][^/\\\\\\r\\n:\\x00]*|\\.\\.[^/\\\\\\r\\n:\\x00]+))*$"
+    },
+    "evidence": { "type": "string", "minLength": 1, "pattern": "\\S" }
+  }
+}

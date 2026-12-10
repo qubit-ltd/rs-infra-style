@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Resolution of paths changed by multiple review workers",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["resolved_paths"],
+  "properties": {
+    "resolved_paths": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "evidence"],
+        "properties": {
+          "path": {"type": "string", "minLength": 1},
+          "evidence": {"type": "string", "minLength": 1}
+        }
+      }
+    }
+  }
+}
