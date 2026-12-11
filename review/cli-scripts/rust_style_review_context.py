@@ -105,8 +105,7 @@ def _write(tree, relative, data, owned):
 
 
 def _standard_library_context(tree, owned):
-    # `which` resolves an installed toolchain without installing rust-src or
-    # invoking a rustc proxy that could download a missing toolchain.
+    # Resolve the selected toolchain without invoking an auto-installing proxy.
     try:
         outcome = subprocess.run(['rustup', 'which', 'rustc'], cwd=tree,
                                  capture_output=True, text=True, timeout=10)
@@ -116,13 +115,22 @@ def _standard_library_context(tree, owned):
         return {'missing': '项目工具链未安装或不可用，无法提供对应 rust-src；不自动安装'}
     compiler = Path(outcome.stdout.strip())
     library = compiler.parent.parent / 'lib/rustlib/src/rust/library'
+    if not (library / 'core/src').is_dir():
+        try:
+            installed = subprocess.run(
+                ['rustup', 'component', 'add', 'rust-src', '--toolchain', compiler.parent.parent.name],
+                cwd=tree, capture_output=True, text=True, timeout=300)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            return {'compiler': str(compiler), 'missing': f'自动安装 rust-src 失败：{error}'}
+        if installed.returncode:
+            return {'compiler': str(compiler), 'missing': f'自动安装 rust-src 失败：{installed.stderr.strip()}'}
     contents = {}
     for package in ('core', 'alloc', 'std'):
         for path in sorted((library / package / 'src').rglob('*.rs')):
             if path.is_file() and path.resolve().is_relative_to(library.resolve()):
                 contents[path.relative_to(library).as_posix()] = path.read_bytes()
     if not contents:
-        return {'compiler': str(compiler), 'missing': '项目工具链未提供 rust-src；不自动安装'}
+        return {'compiler': str(compiler), 'missing': '安装后项目工具链仍未提供 rust-src'}
     digest = hashlib.sha256()
     for relative, data in sorted(contents.items()):
         digest.update(relative.encode() + b'\0' + hashlib.sha256(data).digest())

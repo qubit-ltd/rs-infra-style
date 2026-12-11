@@ -640,13 +640,29 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(copied.read_text(), '// alloc source\n')
         self.assertIn(copied.relative_to(self.tree).as_posix(), owned)
 
-    def test_missing_rust_src_is_reported_without_installing_tools(self):
+    def test_missing_rust_src_is_installed_for_selected_toolchain(self):
+        sysroot = self.root / 'toolchains' / '1.95.0-x86_64-unknown-linux-gnu'
+        library = sysroot / 'lib/rustlib/src/rust/library'
+        def run(args, **kwargs):
+            if args[:2] == ['rustup', 'which']:
+                return subprocess.CompletedProcess(args, 0, str(sysroot / 'bin/rustc') + '\n', '')
+            self.assertEqual(args, ['rustup', 'component', 'add', 'rust-src', '--toolchain', sysroot.name])
+            source = library / 'core/src/lib.rs'
+            source.parent.mkdir(parents=True)
+            source.write_text('// source')
+            return subprocess.CompletedProcess(args, 0, '', '')
+        with patch.object(context.subprocess, 'run', side_effect=run):
+            record = context._standard_library_context(self.tree, set())
+        self.assertIn('root', record)
+
+    def test_failed_rust_src_install_is_reported(self):
         command = subprocess.CompletedProcess([], 0, str(self.root / 'absent/bin/rustc') + '\n', '')
+        failure = subprocess.CompletedProcess([], 1, '', 'install failed')
         real_run = subprocess.run
         with patch.object(context.subprocess, 'run', side_effect=lambda args, **kwargs:
-                          command if args[0] == 'rustup' else real_run(args, **kwargs)) as run:
+                          (command if args[1] == 'which' else failure) if args[0] == 'rustup' else real_run(args, **kwargs)) as run:
             context.install_dependency_context(self.tree)
-        self.assertEqual(sum(call.args[0][0] == 'rustup' for call in run.call_args_list), 1)
+        self.assertEqual(sum(call.args[0][0] == 'rustup' for call in run.call_args_list), 2)
         index = json.loads((self.tree / context.CONTEXT / 'index.json').read_text())
         self.assertIn('rust-src', index['standard_library']['missing'])
         self.assertNotIn('root', index['standard_library'])
