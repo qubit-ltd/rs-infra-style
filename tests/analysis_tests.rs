@@ -25,7 +25,7 @@ fn project() -> tempfile::TempDir {
     fs::write(root.path().join(".infra/style/rustfmt.toml"), "edition = \"2024\"\n").unwrap();
     fs::write(
         root.path().join(".infra/tools/defaults.toml"),
-        "nightly_toolchain = \"1.94.0\"\n",
+        include_str!("../.infra/tools/defaults.toml"),
     )
     .unwrap();
     root
@@ -637,7 +637,8 @@ fn test_formatter_environment_override_is_part_of_input_identity() {
         serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
     };
     let default = run(None);
-    let explicit = run(Some("1.94.0"));
+    let toolchain: toml::Value = toml::from_str(include_str!("../rust-toolchain.toml")).unwrap();
+    let explicit = run(Some(toolchain["toolchain"]["channel"].as_str().unwrap()));
     assert_ne!(default["input_digest"], explicit["input_digest"]);
 }
 

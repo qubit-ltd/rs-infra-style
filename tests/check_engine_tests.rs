@@ -22,7 +22,7 @@ fn project() -> tempfile::TempDir {
     fs::write(root.path().join(".infra/style/rustfmt.toml"), "edition = \"2024\"\n").unwrap();
     fs::write(
         root.path().join(".infra/tools/defaults.toml"),
-        "nightly_toolchain = \"1.94.0\"\n",
+        include_str!("../.infra/tools/defaults.toml"),
     )
     .unwrap();
     root
