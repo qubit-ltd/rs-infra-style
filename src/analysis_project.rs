@@ -587,8 +587,8 @@ pub(crate) fn inspect(
                 let owner = candidates[0];
                 if owner.path != *path {
                     let declared = graph.get(&owner.path).is_some_and(|children| children.contains(path));
-                    // Name resolution, cfg, and aliases can alter ownership; absent proof is a
-                    // review signal.
+                    // Name resolution, cfg, and aliases can alter ownership;
+                    // absent proof is a review signal.
                     let mut diagnostic = finding(
                         path,
                         "ORG-002",
@@ -767,8 +767,8 @@ pub(crate) fn inspect(
                     .split('/')
                     .any(|part| matches!(part, "support" | "common" | "fixtures" | "internal"))
             {
-                // cfg_attr path expansion and custom harness discovery require semantic
-                // context.
+                // cfg_attr path expansion and custom harness discovery require
+                // semantic context.
                 report.diagnostics.push(finding(path,"TEST-002","test-reachability",1,"Test source is not reachable through the statically resolved Cargo/module graph",format!("No statically resolved target/mod path reaches {path}; conditional or macro module declarations require review"),"info"));
             }
         }

@@ -114,7 +114,8 @@ impl Inspector<'_> {
             return;
         }
         if doc_text(attrs).trim().is_empty() {
-            // Conditional documentation cannot be evaluated without selecting a cfg.
+            // Conditional documentation cannot be evaluated without selecting a
+            // cfg.
             let conditional = attrs.iter().any(|a| conditional_meta(&a.meta, "doc") || matches!(&a.meta, Meta::NameValue(v) if a.path().is_ident("doc") && !matches!(&v.value, syn::Expr::Lit(_))));
             self.issue(
                 "DOC-002",
@@ -351,7 +352,8 @@ impl Inspector<'_> {
         for pair in uses.windows(2) {
             let left = pair[0];
             let right = pair[1];
-            // Attributes and intervening declarations change the layout context.
+            // Attributes and intervening declarations change the layout
+            // context.
             if !left.attrs.is_empty() || !right.attrs.is_empty() {
                 continue;
             }

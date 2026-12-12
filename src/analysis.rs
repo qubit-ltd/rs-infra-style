@@ -306,7 +306,8 @@ pub(crate) fn analyze_scoped(
             ExceptionConfig::default()
         }
     };
-    // Read context as well as requested sources, but parse each source only once.
+    // Read context as well as requested sources, but parse each source only
+    // once.
     let mut candidates = requested.clone();
     let mut context_paths = BTreeSet::new();
     match Command::new("git")
@@ -334,7 +335,8 @@ pub(crate) fn analyze_scoped(
             }
         }
         _ => {
-            // Standalone source trees need no Git repository; keep the fallback bounded.
+            // Standalone source trees need no Git repository; keep the fallback
+            // bounded.
             for entry in WalkDir::new(&project)
                 .follow_links(false)
                 .into_iter()
