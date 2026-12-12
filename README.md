@@ -79,14 +79,15 @@ rustfmt. A missing file fails with an update instruction. Select the required
 toolchain separately when needed:
 
 ```bash
-export RS_INFRA_STYLE_TOOLCHAIN=nightly-2026-06-05
+export RS_INFRA_STYLE_TOOLCHAIN=nightly-2026-12-12
 rs-infra-style --project . check
 rs-infra-style --project . fix
 ```
 
 Install that toolchain with its rustfmt component before running the commands.
-`RS_INFRA_STYLE_TOOLCHAIN` selects `cargo +<toolchain> fmt`; unset or empty
-values retain Cargo's toolchain selection. Formatter failures propagate to the
+`RS_INFRA_STYLE_TOOLCHAIN` selects `cargo +<toolchain> fmt`. With an unset or empty
+override, the tool reads `nightly_toolchain` from `.infra/tools/defaults.toml`.
+Formatter failures propagate to the
 command's exit status, and `fix --dry-run` displays the command without running
 Cargo.
 

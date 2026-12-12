@@ -69,13 +69,14 @@ reason = "该测试入口必须引入外部测试框架共用的 fixture。"
 工具会报错并提示运行更新脚本。如需固定 rustfmt 工具链，可单独设置：
 
 ```bash
-export RS_INFRA_STYLE_TOOLCHAIN=nightly-2026-06-05
+export RS_INFRA_STYLE_TOOLCHAIN=nightly-2026-12-12
 rs-infra-style --project . check
 rs-infra-style --project . fix
 ```
 
 运行前须安装指定工具链及其 rustfmt 组件。`RS_INFRA_STYLE_TOOLCHAIN` 选择
-`cargo +<toolchain> fmt`；未设置或值为空时沿用 Cargo 的工具链选择方式。
+`cargo +<toolchain> fmt`。变量未设置或值为空时，工具读取
+`.infra/tools/defaults.toml` 中的 `nightly_toolchain`。
 格式化失败会使命令返回失败状态。`fix --dry-run` 只显示命令，不执行 Cargo。
 
 ## 能力与限制
