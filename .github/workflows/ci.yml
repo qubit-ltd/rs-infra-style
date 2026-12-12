@@ -18,11 +18,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
-        with:
-          toolchain: 1.94.0
-          components: rustfmt
-      - name: Install pinned nightly components
-        run: rustup toolchain install nightly-2026-06-05 --profile minimal --component rustfmt --component clippy
+      - name: Install nightly rustfmt
+        run: ./.infra/bin/rust-toolchain.sh install --field nightly_toolchain --component rustfmt
+      - name: Install nightly clippy
+        run: ./.infra/bin/rust-toolchain.sh install --field clippy_toolchain --component clippy
+      - name: Install stable toolchain
+        run: ./.infra/bin/rust-toolchain.sh install --component rustfmt
       - run: ./.infra/bin/align-ci.sh
       - run: ./.infra/bin/ci-check.sh
