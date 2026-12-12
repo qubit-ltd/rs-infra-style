@@ -15,6 +15,7 @@ import secrets
 import stat
 import subprocess
 import tempfile
+import tomllib
 
 from rust_style_review_merge import (
     TextMergeConflict, _base_version, _plan_path, _same, _worktree_version, git,
@@ -260,6 +261,48 @@ def _migration_companions(tree, source, base_head, paths, approved, *, base_tree
         return (_worktree_version(base_tree, path) if base_tree is not None
                 else _base_version(source, base_head, path))
 
+    def test_target_move(path):
+        # A stable explicit Cargo target name can identify a move even when
+        # formatting and renamed functions obscure source similarity.
+        for root in Path(path).parents:
+            manifest = (root / 'Cargo.toml').as_posix()
+            if not regular_destination(source, manifest):
+                return None
+            current = _worktree_version(source, manifest)
+            if current['exists']:
+                break
+        else:
+            return None
+        try:
+            if base_tree is not None and not regular_destination(base_tree, manifest):
+                return None
+            previous = base_version(manifest)
+            if not previous['exists']:
+                return None
+            old_tests = tomllib.loads(previous['data'].decode()).get('test', [])
+            new_tests = tomllib.loads(current['data'].decode()).get('test', [])
+            if not all(isinstance(items, list) and all(isinstance(item, dict) for item in items)
+                       for items in (old_tests, new_tests)):
+                return None
+            relative = Path(path).relative_to(root).as_posix()
+            old = [item for item in old_tests if item.get('path') == relative]
+            if len(old) != 1 or not isinstance(name := old[0].get('name'), str) or not name:
+                return None
+            if sum(item.get('name') == name for item in old_tests) != 1:
+                return None
+            new = [item for item in new_tests if item.get('name') == name]
+            if len(new) != 1:
+                return None
+            target = (root / safe_path(new[0].get('path'))).as_posix()
+            if (target in approved - originals and Path(target).suffix == '.rs'
+                    and regular_destination(source, target)
+                    and _worktree_version(source, target)['exists']
+                    and not base_version(target)['exists']):
+                return target
+        except (OSError, ValueError, RuntimeError):
+            return None
+        return None
+
     def source_code(data):
         return _mask_comments_and_literals(data.decode(errors='replace'))
 
@@ -308,6 +351,11 @@ def _migration_companions(tree, source, base_head, paths, approved, *, base_tree
             if child in approved:
                 include(child)
                 pending.append(child)
+        if regular_destination(source, path) and not _worktree_version(source, path)['exists']:
+            if target := test_target_move(path):
+                include(target)
+                owners(target)
+                continue
         # Generic entry names are related through their children, never through
         # text similarity: unrelated modules often share almost their whole header.
         if Path(path).name in ('mod.rs', 'main.rs', 'lib.rs'):
@@ -319,8 +367,7 @@ def _migration_companions(tree, source, base_head, paths, approved, *, base_tree
         for candidate in approved - originals - {path}:
             item, target = Path(path), Path(candidate)
             same_name = target.name == item.name
-            if not same_name and (target.suffix != '.rs' or target.parent != item.parent
-                                  or len(baseline) < 20):
+            if not same_name and (target.suffix != '.rs' or target.parent != item.parent):
                 continue
             for version in versions(candidate):
                 if (b'\0' not in version['data'] and SequenceMatcher(
