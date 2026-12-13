@@ -21,6 +21,22 @@ const RUST_HEADER: &str = concat!(
     "// =============================================================================\n",
 );
 
+fn configured_nightly_toolchain() -> String {
+    let defaults: toml::Value = toml::from_str(include_str!("../.infra/tools/defaults.toml")).expect("tool defaults");
+    defaults["nightly_toolchain"]
+        .as_str()
+        .expect("nightly toolchain default")
+        .to_owned()
+}
+
+fn configured_tool_defaults() -> &'static str {
+    include_str!("../.infra/tools/defaults.toml")
+}
+
+fn alternate_nightly_toolchain() -> String {
+    format!("{}-override", configured_nightly_toolchain())
+}
+
 /// Installs the project's rustfmt configuration for CLI fixtures.
 fn install_rustfmt(project: &Path, contents: &str) {
     let config = project.join(".infra/style/rustfmt.toml");
@@ -52,7 +68,7 @@ fn test_fix_cli_forwards_explicit_style_directories() {
     install_defaults(
         directory.path(),
         ".infra/tools/defaults.toml",
-        "nightly_toolchain = \"nightly-2026-06-05\"\n",
+        configured_tool_defaults(),
     );
 
     let result = Command::new(env!("CARGO_BIN_EXE_rs-infra-style"))
@@ -95,7 +111,7 @@ fn formatter_project() -> tempfile::TempDir {
     install_defaults(
         directory.path(),
         ".infra/tools/defaults.toml",
-        "nightly_toolchain = \"nightly-2026-06-05\"\n",
+        configured_tool_defaults(),
     );
     directory
 }
@@ -213,18 +229,19 @@ fn test_formatter_forwards_toolchain_and_config_for_both_modes() {
                 .env_remove("RS_INFRA_STYLE_TOOLCHAIN")
                 .env_remove("RS_INFRA_STYLE_RUSTFMT_CONFIG");
             let mut expected = Vec::new();
-            expected.push("+nightly-2026-06-05");
+            let configured_toolchain = configured_nightly_toolchain();
+            expected.push(format!("+{configured_toolchain}"));
             if toolchain {
-                command.env("RS_INFRA_STYLE_TOOLCHAIN", "nightly-2026-06-05");
+                command.env("RS_INFRA_STYLE_TOOLCHAIN", &configured_toolchain);
             }
-            expected.extend(["fmt", "--manifest-path"]);
-            expected.push(manifest_path.to_str().expect("manifest path"));
-            expected.extend(["--package", "formatter-fixture", "--package", "second-member"]);
-            expected.push("--");
+            expected.extend(["fmt", "--manifest-path"].map(str::to_owned));
+            expected.push(manifest_path.display().to_string());
+            expected.extend(["--package", "formatter-fixture", "--package", "second-member"].map(str::to_owned));
+            expected.push("--".to_owned());
             if operation == "check" {
-                expected.push("--check");
+                expected.push("--check".to_owned());
             }
-            expected.extend(["--config-path", config.to_str().expect("configuration path")]);
+            expected.extend(["--config-path".to_owned(), config.display().to_string()]);
             let result = command.output().expect("run formatter");
             assert!(!result.status.success(), "formatter failure must propagate");
             assert_eq!(
@@ -241,15 +258,11 @@ fn test_formatter_uses_project_toolchain_defaults_and_override() {
     use std::os::unix::fs::PermissionsExt;
 
     let project = formatter_project();
-    install_defaults(
-        project.path(),
-        ".infra/tools/defaults.toml",
-        "nightly_toolchain = \"nightly-2026-06-05\"\n",
-    );
+    install_defaults(project.path(), ".infra/tools/defaults.toml", configured_tool_defaults());
     install_defaults(
         project.path(),
         ".infra/ci/defaults.toml",
-        "nightly_toolchain = \"nightly-2025-01-01\"\n",
+        &format!("nightly_toolchain = {:?}\n", alternate_nightly_toolchain()),
     );
     let bin = project.path().join("bin");
     fs::create_dir(&bin).expect("fake cargo directory");
@@ -277,9 +290,11 @@ exit 0
     .expect("fuzz manifest");
     let config = project.path().join(".infra/style/rustfmt.toml");
 
+    let configured_toolchain = configured_nightly_toolchain();
+    let override_toolchain = alternate_nightly_toolchain();
     for (override_toolchain, expected_toolchain) in [
-        (None, "+nightly-2026-06-05"),
-        (Some("nightly-2026-07-01"), "+nightly-2026-07-01"),
+        (None, format!("+{configured_toolchain}")),
+        (Some(override_toolchain.as_str()), format!("+{override_toolchain}")),
     ] {
         if output_path.exists() {
             fs::remove_file(&output_path).expect("clear prior arguments");
@@ -339,7 +354,7 @@ fn test_formatter_rejects_legacy_defaults_after_migration() {
     install_defaults(
         project.path(),
         ".infra/ci/defaults.toml",
-        "nightly_toolchain = \"nightly-2026-04-03\"\n",
+        "nightly_toolchain = \"legacy-value\"\n",
     );
     let result = Command::new(env!("CARGO_BIN_EXE_rs-infra-style"))
         .arg("--project")
@@ -366,7 +381,7 @@ fn test_formatter_rejects_malformed_new_defaults_without_legacy_fallback() {
     install_defaults(
         project.path(),
         ".infra/ci/defaults.toml",
-        "nightly_toolchain = \"nightly-2026-04-03\"\n",
+        "nightly_toolchain = \"legacy-value\"\n",
     );
     let result = Command::new(env!("CARGO_BIN_EXE_rs-infra-style"))
         .arg("--project")
@@ -384,6 +399,7 @@ fn test_formatter_rejects_malformed_new_defaults_without_legacy_fallback() {
 #[test]
 fn test_formatter_toolchain_override_skips_malformed_defaults() {
     let project = formatter_project();
+    let override_toolchain = alternate_nightly_toolchain();
     install_defaults(
         project.path(),
         ".infra/tools/defaults.toml",
@@ -393,13 +409,13 @@ fn test_formatter_toolchain_override_skips_malformed_defaults() {
         .arg("--project")
         .arg(project.path())
         .args(["fix", "--dry-run"])
-        .env("RS_INFRA_STYLE_TOOLCHAIN", "nightly-2026-07-01")
+        .env("RS_INFRA_STYLE_TOOLCHAIN", &override_toolchain)
         .env_remove("RS_INFRA_STYLE_RUSTFMT_CONFIG")
         .output()
         .expect("run formatter dry run");
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
     assert!(
-        String::from_utf8_lossy(&result.stdout).contains("cargo +nightly-2026-07-01 fmt"),
+        String::from_utf8_lossy(&result.stdout).contains(&format!("cargo +{override_toolchain} fmt")),
         "{}",
         String::from_utf8_lossy(&result.stdout)
     );
@@ -427,18 +443,19 @@ fn test_formatter_requires_defaults_when_no_override_is_set() {
 #[test]
 fn test_formatter_override_works_without_defaults() {
     let project = formatter_project();
+    let override_toolchain = alternate_nightly_toolchain();
     fs::remove_file(project.path().join(".infra/tools/defaults.toml")).expect("remove defaults fixture");
     let result = Command::new(env!("CARGO_BIN_EXE_rs-infra-style"))
         .arg("--project")
         .arg(project.path())
         .args(["fix", "--dry-run"])
-        .env("RS_INFRA_STYLE_TOOLCHAIN", "nightly-2026-07-01")
+        .env("RS_INFRA_STYLE_TOOLCHAIN", &override_toolchain)
         .env_remove("RS_INFRA_STYLE_RUSTFMT_CONFIG")
         .output()
         .expect("run formatter dry run");
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
     assert!(
-        String::from_utf8_lossy(&result.stdout).contains("cargo +nightly-2026-07-01 fmt"),
+        String::from_utf8_lossy(&result.stdout).contains(&format!("cargo +{override_toolchain} fmt")),
         "{}",
         String::from_utf8_lossy(&result.stdout)
     );
@@ -451,7 +468,7 @@ fn test_formatter_dry_run_shows_workspace_package_contract() {
         .arg("--project")
         .arg(project.path())
         .args(["fix", "--dry-run"])
-        .env("RS_INFRA_STYLE_TOOLCHAIN", "nightly-2026-06-05")
+        .env("RS_INFRA_STYLE_TOOLCHAIN", configured_nightly_toolchain())
         .env_remove("RS_INFRA_STYLE_RUSTFMT_CONFIG")
         .output()
         .expect("dry run");
@@ -460,10 +477,11 @@ fn test_formatter_dry_run_shows_workspace_package_contract() {
         String::from_utf8(result.stdout).expect("command text"),
         format!(
             concat!(
-                "cargo +nightly-2026-06-05 fmt --manifest-path {}/Cargo.toml --package formatter-fixture ",
+                "cargo +{} fmt --manifest-path {}/Cargo.toml --package formatter-fixture ",
                 "-- --config-path {}/.infra/style/rustfmt.toml\n",
                 "✅ Rust style operation completed successfully.\n",
             ),
+            configured_nightly_toolchain(),
             project.path().display(),
             project.path().display()
         )
@@ -488,11 +506,7 @@ fn test_legacy_style_rules_are_reported() {
     .expect("inline test source");
     fs::write(project.path().join("tests/support/helpers.rs"), "fn helper() {}\n").expect("support test");
     install_rustfmt(project.path(), "edition = \"2024\"\n");
-    install_defaults(
-        project.path(),
-        ".infra/tools/defaults.toml",
-        "nightly_toolchain = \"nightly-2026-06-05\"\n",
-    );
+    install_defaults(project.path(), ".infra/tools/defaults.toml", configured_tool_defaults());
 
     let result = Command::new(env!("CARGO_BIN_EXE_rs-infra-style"))
         .args([
@@ -536,11 +550,7 @@ fn test_source_test_pair_rule_is_opt_in_like_legacy_rs_ci() {
     )
     .expect("source file");
     install_rustfmt(project.path(), "edition = \"2024\"\n");
-    install_defaults(
-        project.path(),
-        ".infra/tools/defaults.toml",
-        "nightly_toolchain = \"nightly-2026-06-05\"\n",
-    );
+    install_defaults(project.path(), ".infra/tools/defaults.toml", configured_tool_defaults());
 
     let result = Command::new(env!("CARGO_BIN_EXE_rs-infra-style"))
         .args(["--project", project.path().to_str().expect("project path"), "check"])

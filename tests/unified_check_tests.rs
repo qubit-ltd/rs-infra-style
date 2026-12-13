@@ -30,7 +30,7 @@ fn project() -> tempfile::TempDir {
     fs::write(root.join(".infra/style/rustfmt.toml"), "edition = \"2024\"\n").expect("format policy");
     fs::write(
         root.join(".infra/tools/defaults.toml"),
-        "nightly_toolchain = \"nightly-2026-06-05\"\n",
+        include_str!("../.infra/tools/defaults.toml"),
     )
     .expect("toolchain policy");
     fs::write(
