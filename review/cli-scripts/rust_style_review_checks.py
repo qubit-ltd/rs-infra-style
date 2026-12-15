@@ -662,6 +662,7 @@ def finalize_style(tree, runtime, paths, *, run_codex, model=None, env=None,
     process_env = dict(os.environ if env is None else env)
     process_env.pop('RUSTC_BOOTSTRAP', None)
     process_env['RUSTUP_AUTO_INSTALL'] = '0'
+    process_env['RS_INFRA_TRUST_EXISTING_PATH_DEPENDENCIES'] = '1'
     rust_versions = {}
     def snapshot():
         state = _snapshot(tree, runtime)

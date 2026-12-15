@@ -825,9 +825,11 @@ def capture_baseline_style_diagnostics(tree: Path, manifest: str, runtime: Path,
     log_path = runtime / 'logs' / 'baseline' / 'style-check.log'
     log_path.parent.mkdir(parents=True, exist_ok=True)
     command = [str(project_root / '.infra/bin/style-check.sh')]
+    check_env = dict(os.environ if env is None else env,
+                     RS_INFRA_TRUST_EXISTING_PATH_DEPENDENCIES='1')
     with log_path.open('wb') as output:
         outcome = subprocess.run(command, cwd=project_root, stdout=output,
-                                 stderr=subprocess.STDOUT, env=env)
+                                 stderr=subprocess.STDOUT, env=check_env)
     diagnostics = style_diagnostic_keys(log_path, project_root)
     if outcome.returncode and not diagnostics:
         raise RuntimeError(f'无法识别基线 style-check 失败原因；日志：{log_path}')
@@ -899,13 +901,15 @@ def align_worker(index: int, tree: Path, log_dir: Path,
     baseline = capture_state(tree)
     max_repairs = 3
     seen_failures = set()
+    align_env = dict(os.environ if env is None else env,
+                     RS_INFRA_TRUST_EXISTING_PATH_DEPENDENCIES='1')
     for attempt in range(1, max_repairs + 2):
         before = capture_state(tree)
         align_log = align_log_dir / f'attempt-{attempt:02d}.log'
         with align_log.open('wb') as output:
             try:
                 outcome = subprocess.run(align_command, cwd=project_root, stdout=output,
-                                         stderr=subprocess.STDOUT, env=env)
+                                         stderr=subprocess.STDOUT, env=align_env)
             except OSError as error:
                 output.write(f'无法启动 {align_command[0]}：{error}\n'.encode())
                 outcome = subprocess.CompletedProcess(align_command, 127)
@@ -1077,7 +1081,9 @@ def cargo_check(tree: Path, manifest: str, log_dir: Path, runtime: Path,
     log_dir.mkdir(parents=True, exist_ok=True)
     before = capture_state(tree, approved_paths)
     log_path = log_dir / 'cargo-check.log'
-    check_env = dict(env, CARGO_TARGET_DIR=str(runtime / 'target'))
+    check_env = dict(os.environ if env is None else env,
+                     CARGO_TARGET_DIR=str(runtime / 'target'),
+                     RS_INFRA_TRUST_EXISTING_PATH_DEPENDENCIES='1')
     worker_plan = build_validation_plan(tree, [manifest])
     if fixture_test_commands(tree, manifest):
         preflight_validation(tree, worker_plan, log_dir / 'fixture-validation',
@@ -1226,7 +1232,9 @@ def run_project_validation(tree: Path, runtime: Path, env: dict[str, str],
         ('style-check', [str(style)]),
         *[(item['name'], item['command']) for item in cargo_plan],
     ]
-    check_env = dict(env, CARGO_TARGET_DIR=str(runtime / 'target'))
+    check_env = dict(os.environ if env is None else env,
+                     CARGO_TARGET_DIR=str(runtime / 'target'),
+                     RS_INFRA_TRUST_EXISTING_PATH_DEPENDENCIES='1')
     fixed_dependencies = dependency_state(tree)
     seen_failures = set()
     previous_repairs = [int(match.group(1))

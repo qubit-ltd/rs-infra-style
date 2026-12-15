@@ -1219,6 +1219,24 @@ class FinalChecksTests(unittest.TestCase):
         self.assertFalse(result['ok'])
         self.assertIn('HEAD/index', str(result['unresolved']))
 
+    def test_alignment_and_repair_agent_trust_existing_path_dependencies(self):
+        self.script(
+            'test "$RS_INFRA_TRUST_EXISTING_PATH_DEPENDENCIES" = "1" || { echo missing-env; exit 1; }\n'
+            'grep -q repaired src/lib.rs && exit 0\n'
+            'echo clippy-fail\n'
+            'exit 1\n'
+        )
+        seen_envs = []
+
+        def repair(command, log, prompt, env):
+            seen_envs.append(env.get('RS_INFRA_TRUST_EXISTING_PATH_DEPENDENCIES'))
+            (self.tree / 'src/lib.rs').write_text('// repaired\npub fn value() {}\n')
+            return subprocess.CompletedProcess(command, 0)
+
+        result = self.finalize(repair)
+        self.assertTrue(result['ok'], result)
+        self.assertEqual(seen_envs, ['1'])
+
 
 if __name__ == '__main__':
     unittest.main()
