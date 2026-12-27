@@ -312,7 +312,7 @@ fn test_formatter_uses_project_toolchain_defaults_and_override() {
     fs::write(
         &cargo,
         r#"#!/bin/sh
-if [ "$1" = metadata ]; then printf '{"workspace_root":"%s","packages":[{"name":"formatter-fixture"}]}\n' "$PWD"; exit 0; fi
+if [ "$1" = metadata ]; then printf '{"workspace_root":"%s","packages":[{"name":"formatter-fixture"}]}\n' "$PWD/../${PWD##*/}"; exit 0; fi
 printf 'BEGIN\n' >> "$FMT_ARGUMENTS"
 printf '%s\n' "$@" >> "$FMT_ARGUMENTS"
 printf 'END\n' >> "$FMT_ARGUMENTS"

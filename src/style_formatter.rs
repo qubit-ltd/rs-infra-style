@@ -146,7 +146,13 @@ fn formatter_package_names(project: &Path) -> Result<Vec<String>> {
         .get("workspace_root")
         .and_then(serde_json::Value::as_str)
         .context("cargo metadata omitted its workspace root")?;
-    let is_workspace_root = Path::new(workspace_root) == project;
+    let workspace_root = Path::new(workspace_root)
+        .canonicalize()
+        .with_context(|| format!("failed to resolve cargo workspace root {workspace_root}"))?;
+    let is_workspace_root = workspace_root == project;
+    let manifest = manifest
+        .canonicalize()
+        .with_context(|| format!("failed to resolve project manifest {}", manifest.display()))?;
     let names = packages
         .iter()
         .filter(|package| {
@@ -154,7 +160,8 @@ fn formatter_package_names(project: &Path) -> Result<Vec<String>> {
                 || package
                     .get("manifest_path")
                     .and_then(serde_json::Value::as_str)
-                    .is_some_and(|path| Path::new(path) == manifest)
+                    .and_then(|path| Path::new(path).canonicalize().ok())
+                    .is_some_and(|path| path == manifest)
         })
         .filter_map(|package| package.get("name").and_then(serde_json::Value::as_str))
         .map(str::to_owned)
