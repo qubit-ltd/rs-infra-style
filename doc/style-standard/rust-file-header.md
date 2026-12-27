@@ -21,9 +21,9 @@ placeholders in `owner` and a four-digit starting year in `minimum_year`.
 `private`. `reason` and `[header].template` are optional.
 
 The tool selects a default template from `license`. To select a template
-explicitly, set `template` to a name from the table. A fixed SPDX identifier
-in a template must match the project license. Private project headers omit the
-SPDX identifier.
+explicitly, set `[header].template` to its name. A fixed SPDX identifier in a
+template must match the project license. Private project headers omit the SPDX
+identifier.
 
 | Project license | Default template | Template file |
 | --- | --- | --- |
@@ -31,8 +31,14 @@ SPDX identifier.
 | Other SPDX identifier | `spdx` | `templates/copyright-headers/spdx.txt` |
 | `private` | `private` | `templates/copyright-headers/private.txt` |
 
-To use only a single year in a header with an SPDX identifier, set
-`[header].template` to `spdx-file-year`.
+| Optional template | Usage |
+| --- | --- |
+| `private-banner` | Seven-line header with an “All rights reserved.” notice. Set `license = "private"`. |
+| `spdx-banner` | Seven-line header with an SPDX identifier from the project’s `license` setting. |
+| `spdx-file-year` | Compact SPDX header that uses a single year. |
+
+The banner templates print `owner` as supplied, including any punctuation
+in a name such as `Bitomic Inc.`.
 
 Projects using the legacy `[header]` table in `.infra/style/analysis.toml`
 keep the Apache-2.0 template and its `owner` and `minimum_year` overrides,
