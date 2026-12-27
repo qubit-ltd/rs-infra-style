@@ -122,7 +122,11 @@ def _historical_integrity(artifact, report):
         if not isinstance(after, dict) or not isinstance(before, dict):
             return 'invalid_report_changes'
         if after.get('kind') == 'file':
-            if inputs.get(path) != _change_input(after):
+            recorded = inputs.get(path)
+            if recorded is not None and isinstance(after.get('mode'), str):
+                # Git records the executable bit, not group or other permissions.
+                recorded = {**recorded, 'mode': 0o755 if recorded['mode'] & 0o111 else 0o644}
+            if recorded != _change_input(after):
                 return 'invalid_report_changes'
         elif after.get('kind') != 'absent' or inputs.get(path) is not None:
             return 'invalid_report_changes'

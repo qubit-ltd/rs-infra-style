@@ -323,8 +323,9 @@ class RecoveryTests(unittest.TestCase):
         self.assertIn(self.main, self.worker['errors'])
 
     def test_historical_policy_recovers_git_modes_after_interrupted_resume(self):
-        for git_mode, permissions in [('100644', 0o644), ('100755', 0o755)]:
-            with self.subTest(git_mode=git_mode):
+        for git_mode, permissions in [('100644', 0o644), ('100644', 0o664),
+                                      ('100755', 0o755), ('100755', 0o775)]:
+            with self.subTest(git_mode=git_mode, permissions=oct(permissions)):
                 self.setUp()
                 self.report['inputs'][self.main]['mode'] = permissions
                 self.worker['inputs'][self.main][self.main]['mode'] = permissions
