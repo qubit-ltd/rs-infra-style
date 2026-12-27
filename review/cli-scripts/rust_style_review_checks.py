@@ -827,6 +827,12 @@ def finalize_style(tree, runtime, paths, *, run_codex, model=None, env=None,
                   '分析并修复导致检查失败的根因，包括类型冲突、Clippy 诊断及合并引入的问题。'
                   'align-ci.sh 必须整体成功，不能把风格整理后的 Clippy 失败降为提示或跳过。'
                   '保持行为与公共 API，不得规避诊断、禁用检查或修改 Git HEAD/index。')
+        if stage == 'alignment':
+            prompt += ('DOC-001 问题按日志中对应文件的完整建议文件头修正，保留其他源码。'
+                       '保留建议中的合法年份，按诊断说明填充剩余年份占位符。'
+                       f'该日志的实际工作目录为 {record["cwd"]}。'
+                       '若日志未展开建议，用对应项目的 .infra/bin/style-analyze.sh 取得该文件的 diagnostics.help。'
+                       'Analyzer 报告版权配置或模板阻断时，记录实际来源及原因。')
         if repository_scope:
             prompt += ('本次使用 --fix：你自行决定修复方式，可以新增、删除、移动、重命名或修改当前项目中的文件，'
                        '包括其他 crate、Cargo.toml、Cargo.lock 和文档，不以 Analyzer 命中清单或文件类型限制改动范围。'

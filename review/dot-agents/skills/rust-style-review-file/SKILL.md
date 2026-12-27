@@ -17,6 +17,8 @@ description: Use when a Rust style review worker is assigned one repository-rela
 4. 对每条规则给出 `PASS`、`FAIL`、`FIXED` 或 `N/A` 和非空具体证据。`FIXED` 只用于本次调用实际修复的规则，须有修复后复核证据；前序会话已经修正而本次未改动的规则应为 `PASS`。`FAIL` 及无法完成的修正须进入 `unresolved`。记录实际读取路径、每个变更路径的动作与理由，以及已执行验证的命令、退出码和证据。未执行的验证不要虚构。逐文件工作结束后只返回符合指定 JSON Schema 的对象，不附加 Markdown 或说明文字。
 5. `VERIFY-001` 由调度器在所有 worker 合并后统一执行，本次标记 `N/A`。单文件任务不执行 Cargo、Clippy、项目 alignment、style-check、测试或依赖解析，不修改 `Cargo.toml`、`Cargo.lock`、Git HEAD 和暂存区。项目已有依赖或环境问题不属于风格未解决项。fixture 中有意设置的错误属性、编译失败及诊断属于测试契约，必须保留。调度器仅在集成树执行全项目 alignment，必要时有限 agent 修复，随后进行 Rust 编译器纯语法检查，不要求完整项目构建通过。原始工作树的新提交及未提交变更在最终三方合并中保留；无法解决的冲突由调度器保留并报告。
 
+DOC-001 使用调度器给出的当前文件 Analyzer 覆盖和诊断。记录 `coverage.evidence` 中的配置来源和模板。fix 模式按该文件 `diagnostics.help` 中建议的注释块修正文件头，保留已有合法年份和其余源码，仅按诊断说明填充剩余年份占位符。调度器未提供覆盖证据时，使用已安装的 `.infra/bin/style-analyze.sh --project <worktree> --files-from <清单> --standards <rules_path 所在目录> --format json` 获取证据。清单为仓库外 JSON 文件且只包含当前文件的仓库相对路径。配置或模板阻断写入未解决证据。
+
 ## 输出约定
 
 输出对象的字段为 `main_file`、`rules`、`inline_tests`、`read_paths`、`changed_paths`、`unresolved`、`validations`。所有路径均为仓库相对路径。`read_paths` 只记录工作树内实际读取的源码和上下文；仓库外的输出 Schema 是运行协议文件，不放入此字段，不使用绝对路径或 `..`。

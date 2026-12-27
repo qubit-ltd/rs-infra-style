@@ -16,6 +16,7 @@ use crate::Diagnostic;
 use crate::analysis;
 use crate::check_discovery;
 use crate::check_projection;
+use crate::copyright_operations;
 use crate::style_formatter;
 
 /// Checks selected project-owned sources using the shared Analyzer.
@@ -162,4 +163,30 @@ pub fn fix_project(project: &Path, source_dir: Option<&Path>, test_dir: Option<&
         return Err(CheckFailure::new(1, diagnostics).into());
     }
     Ok(())
+}
+
+/// Applies safe copyright header edits before formatting and checking sources.
+///
+/// # Parameters
+///
+/// * `project` - Repository root to format and inspect.
+/// * `source_dir` - Optional explicit production source root.
+/// * `test_dir` - Optional explicit test root.
+/// * `dry_run` - Prints the formatter command without writing sources.
+///
+/// # Errors
+///
+/// Returns an operational error if a header cannot be safely edited, or the
+/// same formatting and analysis failures as [`fix_project`].
+pub fn fix_project_with_headers(
+    project: &Path,
+    source_dir: Option<&Path>,
+    test_dir: Option<&Path>,
+    dry_run: bool,
+) -> Result<()> {
+    let project = project.canonicalize()?;
+    if !dry_run {
+        copyright_operations::repair_headers(&project, source_dir, test_dir)?;
+    }
+    fix_project(&project, source_dir, test_dir, dry_run)
 }

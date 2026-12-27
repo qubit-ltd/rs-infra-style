@@ -15,7 +15,7 @@ import difflib
 
 import rust_style_review_state as state
 import rust_style_review_config as config
-from rust_style_review_contract import AgentExecutionError, project_context
+from rust_style_review_contract import AgentExecutionError, COPYRIGHT_CONFIGS, project_context
 from rust_style_review_merge import git, regular_destination, safe_path
 from rust_style_review_context import INDEX, compatible_index_change, install_dependency_context
 from rust_style_review_standard import RULES
@@ -60,8 +60,13 @@ def diagnostic_context(tree, path, diagnostics, logs):
                          'source': [f'{n + 1}: {lines[n]}'
                                     for n in range(max(0, line - 4), min(len(lines), line + 3))],
                          'previous_rule_response': previous.get(item['rule_id'])})
-    return ('\n逐条机械诊断验收：以下 error 仍由扫描器报告。处理每条诊断前，'
-            '先按 path、line、column 和附近源码确认命中声明，在证据中注明声明种类（如字段、方法、类型）、'
+    header_guidance = (
+        '\nDOC-001 按文件报告。用 coverage.evidence 核对配置来源和模板。'
+        'fix 模式用该文件的 help 中建议的注释块修正文件头，保留已有合法年份及其他源码。'
+        '按 help 说明填充剩余年份占位符，随后复读文件顶部。'
+        if any(item['rule_id'] == 'DOC-001' for item in errors) else '')
+    return ('\n逐条机械诊断验收：以下 error 仍由扫描器报告。' + header_guidance +
+            '\n声明类诊断先按 path、line、column 和附近源码确认命中声明，在证据中注明声明种类（如字段、方法、类型）、'
             '所属类型或模块及名称；不得仅凭符号名搜索定位。'
             '例如字段 JsonNumberLengthWriter.len 与方法 JsonNumberLengthWriter::len() 是不同声明，'
             '方法已有 Rustdoc 不能证明字段已有 Rustdoc；同规则下其他声明的文档也不能替代命中声明的文档。'
@@ -409,6 +414,8 @@ def review_one(tree: Path, path: str, logs: Path, *, run_agent=run_codex,
                 or cached.get('rules_digest') not in compatible_rules_digests()
                 or cached.get('review_protocol') != REVIEW_PROTOCOL):
             continue
+        if set(COPYRIGHT_CONFIGS).intersection(context['paths']).difference(cached['inputs']):
+            continue
         current = fingerprint(tree, cached['inputs'])
         if (cached['inputs'].get(INDEX) != current.get(INDEX)
                 and compatible_index_change(tree, cached['inputs'].get(INDEX), current.get(INDEX),
@@ -455,7 +462,7 @@ def review_one(tree: Path, path: str, logs: Path, *, run_agent=run_codex,
     if recovery:
         snapshot_inputs.update(relative for relative in recovery['before']['paths']
                                if relative.startswith('.codex/rust-style-dependencies/'))
-    snapshot_paths = snapshot_inputs | set(context['paths'])
+    snapshot_paths = snapshot_inputs | set(context['paths']) | set(COPYRIGHT_CONFIGS)
     call_before = state.capture_state(tree, snapshot_paths)
     _archive_task_sources(tree, call_before, logs, repository_scope=repository_scope)
     before = rebase_intervening_accepted_changes(recovery['before'], path, logs) if recovery else call_before
@@ -873,7 +880,7 @@ def review_one(tree: Path, path: str, logs: Path, *, run_agent=run_codex,
         result['dependency_context_aliases'] = context_aliases
     result['result_path'] = str(result_path)
     result['inputs'] = fingerprint(tree, [path, *result['read_paths'], *changes,
-                                         *context_aliases.values(), *context['paths'],
+                                         *context_aliases.values(), *context['paths'], *COPYRIGHT_CONFIGS,
                                          '.codex/rust-style-dependencies/index.json'])
     result['rules_digest'] = rules_digest
     result['rules_source'] = standard_source.provenance()

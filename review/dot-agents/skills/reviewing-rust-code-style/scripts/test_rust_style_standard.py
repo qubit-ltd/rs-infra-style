@@ -169,6 +169,46 @@ class StandardTests(unittest.TestCase):
         self.commit('only header')
         self.assertNotEqual(first, standard.snapshot_digest(self.fetch()))
 
+    def test_snapshot_digest_covers_templates_stored_outside_the_docs(self):
+        for name in ('copyright-headers/apache-2.0.txt', 'licenses/Apache-2.0.txt'):
+            template = self.remote / 'templates' / name
+            template.parent.mkdir(parents=True, exist_ok=True)
+            template.write_text('Published template\n')
+        revision = self.commit('publish source templates')
+        old = self.fetch()
+        self.assertIn(revision, str(old))
+        self.assertEqual((old / 'templates/copyright-headers/apache-2.0.txt').read_text(),
+                         'Published template\n')
+        first = standard.snapshot_digest(old)
+
+        template.write_text('Revised license template\n')
+        self.commit('update only license template')
+        current = self.fetch()
+        self.assertNotEqual(first, standard.snapshot_digest(current))
+        self.assertEqual((old / 'templates/licenses/Apache-2.0.txt').read_text(),
+                         'Published template\n')
+        self.assertEqual((current / 'templates/licenses/Apache-2.0.txt').read_text(),
+                         'Revised license template\n')
+
+    def test_cache_without_template_source_is_refetched(self):
+        template = self.remote / 'templates/licenses/MIT.txt'
+        template.parent.mkdir(parents=True)
+        template.write_text('Published license\n')
+        self.commit('add license template')
+        old = self.fetch()
+
+        (old / 'templates/licenses/MIT.txt').unlink()
+        manifest_path = old.parent / 'manifest.json'
+        manifest = json.loads(manifest_path.read_text())
+        manifest.pop('template_source')
+        manifest['files'].pop('templates/licenses/MIT.txt')
+        manifest_path.write_text(json.dumps(manifest))
+
+        current = self.fetch()
+        self.assertNotEqual(current, old)
+        self.assertEqual((current / 'templates/licenses/MIT.txt').read_text(),
+                         'Published license\n')
+
     def test_cached_symlink_is_repaired_without_writing_its_target(self):
         current = self.fetch()
         target = current / 'rust-file-header.md'

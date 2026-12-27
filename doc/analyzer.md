@@ -4,16 +4,17 @@
 
 `LIST` 为 JSON 字符串数组，仅接受仓库内普通 `.rs` 文件的规范相对路径。
 不接受绝对路径、`..`、反斜杠或符号链接。按路径排序并去重；`files` 回显精确清单。
-规范目录由调用方准备，程序不下载规范或工具链。
+规范快照由调用方准备，程序不下载规范或工具链。快照根目录包含
+`doc/style-standard/` 的文档，`templates/` 子目录包含仓库顶层的模板。
 
 ## 报告与退出码
 
 schema_version 为 1。字段包括 `analyzer_version`、`standards_digest`、
 `supported_standards_digest`、`input_digest`、`files`、`diagnostics`、`coverage`、
 `blocked`、`excluded`、`context_files`。摘要使用 SHA-256；规范摘要兼容审查流水线
-对完整规范文件摘要映射的排序 JSON 编码。所有读取的 Rust、Cargo 清单、项目
-style 配置及工具链 defaults 纳入输入摘要。调度器应额外绑定二进制摘要，防止
-开发期间同一包版本的不同构建复用结果。
+对完整规范文件摘要映射的排序 JSON 编码，其中包括文件头和许可证模板。所有
+读取的 Rust、Cargo 清单、项目 style 配置及工具链 defaults 纳入输入摘要。
+调度器应额外绑定二进制摘要，防止开发期间同一包版本的不同构建复用结果。
 
 诊断包含规则 ID、稳定 `check_id`、`severity`（`error` 或 `info`）、路径、行列、
 `message`、`evidence`、`help` 和 `related_locations`。信息级提示不能当作确定违规。
@@ -32,9 +33,11 @@ blocked 时优先返回 2，同时保留已发现诊断。输入协议本身无�
 和非忽略 untracked Rust 文件，包括非默认 workspace 成员、独立 fuzz crate 和
 fixture；显式 source/test 目录选择及非 Git 项目发现行为继续支持。
 
-`check` 只读；`fix` 和 alignment 仅通过 rustfmt 格式化，再执行同一机械校验。
-其他机械问题只报告，不自动修改源码，也不调用 agent。检查结果使用既有
-`Diagnostic` 数组投影确定错误，保留兼容规则代码；本协议的 `analyze` 报告结构
+`check` 和 `analyze` 只读。`fix` 和 alignment 默认通过 rustfmt 格式化，再执行
+同一机械校验。`fix --headers` 显式启用 Rust 文件头修复。根目录 `LICENSE` 由
+独立的 `copyright --write-license` 操作生成。其他机械问题只报告，整个流程无需
+调用 agent。检查结果使用既有 `Diagnostic` 数组投影确定错误，保留兼容规则代码。
+本协议的 `analyze` 报告结构
 不变，继续提供稳定 `check_id`、信息提示和覆盖情况。原 `STYLE009` 聚合文件
 业务 item 与 `STYLE012` internal 测试模块关系检查需要语义判断，改为待审提示，
 不作为确定错误。`STYLE016` 继续检查纯 `mod.rs` 聚合文件中可确定的私有
@@ -50,7 +53,7 @@ stderr。新机械规则直接成为门禁，升级时发现的存量问题不�
 
 | 规范 | 稳定子检查 | 边界 |
 | --- | --- | --- |
-| DOC-001 | header-template | 精确七行模板、合法保留年份；只读诊断 |
+| DOC-001 | header-template | 按项目版权策略检查完整文件头模板，接受符合策略的旧年份，提供补写或修复建议 |
 | IMPORT-001 | single-object-import, import-groups, unused-imports-allow, rustfmt-import-order | AST 遍历；组内排序委托项目 rustfmt |
 | ORG-001 | one-type-per-file, type-file-name, empty-type-body, builder-build-receiver | 私有和公开类型、inline 模块；条件声明不按同时生效计数 |
 | DOC-002 | rustdoc-presence | 生产类型、别名、字段、变体、方法及 helper；测试上下文排除 |
@@ -73,12 +76,13 @@ Rust 源码的完整语义审查、类型解析、宏展开、doctest 可编译�
 
 ## 显式项目覆盖与仓库级范围
 
-`.infra/style/analysis.toml` 支持 `format = 1` 与 `[header]` 下的 `owner`、
-`minimum_year`、`reason`。三个覆盖字段必须同时提供：owner 为无占位符的非空
-单行文本，minimum_year 为四位年份，reason 为非空理由。版权行以
-`Copyright (c) {year} {owner}.` 或以 minimum_year 开始的范围匹配，接受后保留
-原年份。其余六行仍按权威模板精确检查。配置来源和理由进入 header-template
-覆盖证据；配置字节参与输入摘要。符号链接配置在读取前拒绝。
+`.infra/style/copyright.toml` 通过 `format = 1`、`owner`、`minimum_year` 和
+`license` 声明版权策略，可选 `reason` 和 `[header].template`。DOC-001 按选定
+模板检查文件开头，并接受符合策略的原有年份。默认策略、模板选项及旧
+`.infra/style/analysis.toml` 的 `[header]` 兼容方式见 [Rust 文件头与项目许可证](style-standard/rust-file-header.md)。
+两处文件同时声明版权策略会导致配置错误。配置来源与已提供的理由计入
+`header-template` 覆盖证据，读取的配置字节参与输入摘要。工具在读取配置前
+拒绝符号链接。`copyright --check-headers` 可单独执行同一版权文件头规则。
 
 `--repository-readme` 增加独立的 `repository_diagnostics` 与
 `repository_coverage`，检查 README 双语文件存在、标题和徽章结构及最终章节

@@ -110,14 +110,32 @@ fn test_parse_missing_and_symlink_inputs_fail_closed() {
 fn test_standards_digest_matches_python_and_mismatch_blocks() {
     let root = project();
     put(root.path(), "src/lib.rs", "//! Empty.\n");
-    let standard = Path::new(env!("CARGO_MANIFEST_DIR")).join("doc/style-standard");
-    let report = analyze(root.path(), &["src/lib.rs".into()], Some(&standard)).unwrap();
+    let checkout = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let snapshot = tempfile::tempdir().unwrap();
+    for (directory, prefix) in [("doc/style-standard", ""), ("templates", "templates")] {
+        let origin = checkout.join(directory);
+        for entry in walkdir::WalkDir::new(&origin) {
+            let entry = entry.unwrap();
+            if entry.file_type().is_file() {
+                let relative = entry.path().strip_prefix(&origin).unwrap();
+                let target = snapshot.path().join(prefix).join(relative);
+                fs::create_dir_all(target.parent().unwrap()).unwrap();
+                fs::copy(entry.path(), target).unwrap();
+            }
+        }
+    }
+    let report = analyze(root.path(), &["src/lib.rs".into()], Some(snapshot.path())).unwrap();
+    assert_eq!(report.exit_code(), 0, "{:?}", report.blocked);
     assert_eq!(report.standards_digest, report.supported_standards_digest);
-    let python=Command::new("python3").args(["-c","import hashlib,json,pathlib,sys;p=pathlib.Path(sys.argv[1]);print(hashlib.sha256(json.dumps({x.relative_to(p).as_posix():hashlib.sha256(x.read_bytes()).hexdigest() for x in sorted(p.rglob('*')) if x.is_file()},sort_keys=True).encode()).hexdigest())"]).arg(&standard).output().unwrap();
+    let python=Command::new("python3").args(["-c","import hashlib,json,pathlib,sys;p=pathlib.Path(sys.argv[1]);print(hashlib.sha256(json.dumps({x.relative_to(p).as_posix():hashlib.sha256(x.read_bytes()).hexdigest() for x in sorted(p.rglob('*')) if x.is_file()},sort_keys=True).encode()).hexdigest())"]).arg(snapshot.path()).output().unwrap();
     assert_eq!(
         String::from_utf8(python.stdout).unwrap().trim(),
         supported_standards_digest()
     );
+    fs::write(snapshot.path().join("templates/licenses/MIT.txt"), "changed template").unwrap();
+    let report = analyze(root.path(), &["src/lib.rs".into()], Some(snapshot.path())).unwrap();
+    assert_eq!(report.exit_code(), 2);
+    assert!(report.coverage.iter().all(|c| c.status == "blocked"));
     let wrong = tempfile::tempdir().unwrap();
     fs::write(wrong.path().join("rust-coding-standard.md"), "changed").unwrap();
     let report = analyze(root.path(), &["src/lib.rs".into()], Some(wrong.path())).unwrap();
@@ -771,4 +789,101 @@ fn test_nonproduction_binary_targets_respect_source_tree_boundaries() {
             report.diagnostics
         );
     }
+}
+
+#[test]
+fn test_copyright_config_selects_a_named_template_and_retains_the_written_year() {
+    let root = project();
+    let config_path = root.path().join(".infra/style/copyright.toml");
+    let config =
+        "format = 1\nowner = \"Example Team\"\nminimum_year = 2024\nlicense = \"MIT\"\n[header]\ntemplate = \"spdx\"\n";
+    fs::write(&config_path, config).unwrap();
+    let source = root.path().join("src/lib.rs");
+    fs::write(
+        &source,
+        "// Copyright (c) 2024 Example Team.\n// SPDX-License-Identifier: MIT\n//! Example.\n",
+    )
+    .unwrap();
+    let files = ["src/lib.rs".into()];
+    let report = analyze(root.path(), &files, None).unwrap();
+    assert_eq!(report.exit_code(), 0, "{:?} {:?}", report.diagnostics, report.blocked);
+    assert!(
+        report
+            .coverage
+            .iter()
+            .any(|item| { item.check_id == "header-template" && item.evidence.contains("spdx.txt") })
+    );
+
+    fs::write(&config_path, config.replace("spdx", "unknown")).unwrap();
+    let report = analyze(root.path(), &files, None).unwrap();
+    assert_eq!(report.exit_code(), 2);
+    assert!(report.blocked.iter().any(|item| item.reason.contains("unknown")));
+}
+
+#[test]
+fn test_file_year_template_keeps_the_original_year_in_repair_guidance() {
+    let root = project();
+    let source = root.path().join("src/lib.rs");
+    fs::write(
+        root.path().join(".infra/style/copyright.toml"),
+        "format = 1\nowner = \"Example Team\"\nminimum_year = 2024\nlicense = \"BSD-3-Clause\"\n[header]\ntemplate = \"spdx-file-year\"\n",
+    )
+    .unwrap();
+    fs::write(
+        source,
+        "// Copyright (c) 2024 Example Team.\n// SPDX-License-Identifier: MIT\n//! Example.\n",
+    )
+    .unwrap();
+    let report = analyze(root.path(), &["src/lib.rs".into()], None).unwrap();
+    assert_eq!(report.exit_code(), 1, "{:?}", report.blocked);
+    let finding = report
+        .diagnostics
+        .iter()
+        .find(|item| item.check_id == "header-template")
+        .unwrap();
+    assert!(
+        finding
+            .help
+            .contains("// Copyright (c) 2024 Example Team.\n// SPDX-License-Identifier: BSD-3-Clause\n"),
+        "{}",
+        finding.help
+    );
+    assert!(!finding.help.contains("{{today.year}}"), "{}", finding.help);
+}
+
+#[test]
+fn test_private_header_checks_the_license_and_conflicting_configurations() {
+    let root = project();
+    let source = root.path().join("src/lib.rs");
+    let path = root.path().join(".infra/style/copyright.toml");
+    let private = "format = 1\nowner = \"Example Team\"\nminimum_year = 2024\nlicense = \"private\"\n";
+    fs::write(&path, private).unwrap();
+    fs::write(
+        source,
+        "// Copyright (c) 2024 Example Team.\n// All rights reserved.\n//! Example.\n",
+    )
+    .unwrap();
+    let files = ["src/lib.rs".into()];
+    let report = analyze(root.path(), &files, None).unwrap();
+    assert_eq!(report.exit_code(), 0, "{:?} {:?}", report.diagnostics, report.blocked);
+
+    fs::write(&path, format!("{private}[header]\ntemplate = \"apache-2.0\"\n")).unwrap();
+    let report = analyze(root.path(), &files, None).unwrap();
+    assert_eq!(report.exit_code(), 2);
+    assert!(report.blocked.iter().any(|issue| issue.reason.contains("incompatible")));
+
+    fs::write(&path, private).unwrap();
+    fs::write(
+        root.path().join(".infra/style/analysis.toml"),
+        "format = 1\n[header]\nowner = \"Legacy Team\"\nminimum_year = 2024\nreason = \"Legacy config\"\n",
+    )
+    .unwrap();
+    let report = analyze(root.path(), &files, None).unwrap();
+    assert_eq!(report.exit_code(), 2);
+    assert!(
+        report
+            .blocked
+            .iter()
+            .any(|issue| issue.reason.contains("both declare copyright rules"))
+    );
 }

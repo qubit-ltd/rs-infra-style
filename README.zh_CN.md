@@ -30,8 +30,8 @@ cargo run --manifest-path /path/to/rs-infra-style/Cargo.toml -- --project . chec
 cargo run --manifest-path /path/to/rs-infra-style/Cargo.toml -- --project . fix
 ```
 
-`check` 在同一门禁中执行 rustfmt 检查和 Analyzer 机械规则。`fix` 执行 rustfmt
-后运行同一门禁，不自动修复其他源码问题。项目的 `.infra/bin/style-check.sh` 和
+`check` 在同一门禁中执行 rustfmt 检查和 Analyzer 机械规则。`fix` 默认在 rustfmt
+格式化后运行同一门禁。项目的 `.infra/bin/style-check.sh` 和
 既有 CI style 任务自动使用该门禁；`align-ci.sh` 格式化后也运行相同校验。
 
 Git 项目默认包含 tracked 和非忽略 untracked Rust 文件，覆盖非默认 workspace
@@ -126,30 +126,62 @@ rs-infra-style analyze --project . --files-from /tmp/rust-source-list.json \
 目录须有明确例外或语义确认，不能仅按目录名自动判定豁免。
 
 报告通过 SHA-256 摘要绑定分析器版本、实际读取的源码和配置及规范版本。
-`--standards` 必须与构建时内嵌的完整 `doc/style-standard/` 目录一致。
+`--standards` 必须与构建时内嵌的快照一致。快照根目录包含
+`doc/style-standard/` 中的规范文档，`templates/` 子目录包含版权模板。
 规范更新后，请从包含匹配快照的版本构建或安装分析器。
 程序通过项目配置的已安装工具链运行 rustfmt，使用 stdin 和
 `skip_children=true`，不会写回源码；import 排序以 rustfmt 为准，不使用字符串
 排序模拟。详细覆盖与边界见[分析器协议](doc/analyzer.md)。
 
+如需同时检查仓库的双语 README 结构，可加上 `--repository-readme`。启用后，
+README 的存在状态及项目元数据也会纳入输入摘要，双语语义一致性仍需单独审查。
+只检查源码时，README-001 标为文件范围外。
 
+## 版权文件头与项目许可证
 
-项目优先级更高的版权规则可写入 `.infra/style/analysis.toml`，必须记录明确理由：
+在 `.infra/style/copyright.toml` 中填写版权持有人、起始年份和许可证。以下是
+采用 MIT 许可证的项目示例。
 
 ```toml
 format = 1
 
-[header]
 owner = "Example Team"
 minimum_year = 2020
-reason = "本项目沿用既有的版权身份。"
+license = "MIT"
 ```
 
-七行模板的其他行保持精确匹配。已接受的单年份或以 `minimum_year` 开始的年份
-范围均予保留；无效或缺少理由的覆盖配置会阻止分析。通过
-`--repository-readme` 可显式增加独立的仓库 README 结构诊断；只检查源码时，
-README-001 仍标为文件范围外。该选项将 README 的存在状态及项目元数据纳入
-输入摘要，但不替代双语语义一致性审查。
+第一条命令列出需要处理的 Rust 文件头，第二条命令用内置的完整 MIT 许可证文本
+在项目根目录生成 `LICENSE`。
+
+```bash
+rs-infra-style --project . copyright --check-headers
+rs-infra-style --project . copyright --write-license
+```
+
+`license` 可填写单个 SPDX 许可证标识或 `private`，工具据此选用默认文件头模板。
+目前内置 Apache-2.0 和 MIT 两种完整 `LICENSE` 模板。
+未声明版权策略时，沿用 Haixing Hu、2025 年和 Apache-2.0 的默认配置。
+如需在格式化时一并修复 Rust 文件头，可运行 `fix --headers`。只有显式运行
+`copyright --write-license` 才会写入根目录 `LICENSE`。若已有 `LICENSE` 且内容
+有差异，须用 `--replace` 显式替换。模板选择、年份规则与 `analysis.toml` 中
+`[header]` 的迁移方式见 [Rust 文件头规范](doc/style-standard/rust-file-header.md)。
+
+### 批量迁移现有仓库
+
+先预览变更，再去掉 `--dry-run` 执行同一条命令。
+
+```bash
+rs-infra-style --project /path/to/repo migrate-copyright \
+  --template spdx-file-year --license MIT --owner "Example Team" \
+  --minimum-year 2020 --year 2026 --dry-run
+```
+
+命令检查整个 Git 仓库中已跟踪及未被忽略的 Rust 文件，也包括 Cargo
+源码目录以外的文件。它先核验全部改动，再写入文件头和
+`.infra/style/copyright.toml`。遇到无法安全识别的旧头会报告路径。
+省略的版权参数沿用当前策略，新写入的文件头默认使用 UTC 当前年份。
+指定 `--year` 可以固定年份，同样的命令重复执行时会跳过已匹配的文件。
+旧 `analysis.toml` 中生效的版权设置会迁入新配置。
 
 ## 测试
 

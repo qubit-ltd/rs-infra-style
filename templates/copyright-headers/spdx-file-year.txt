@@ -1,0 +1,2 @@
+// Copyright (c) {{today.year}} {{header.owner}}.
+// SPDX-License-Identifier: {{header.spdx}}

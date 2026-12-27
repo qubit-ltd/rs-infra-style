@@ -11,6 +11,7 @@ from rust_style_review_merge import regular_destination, safe_path
 
 CONTEXT_PROTOCOL = 2
 EXCEPTION_CONFIG = '.infra/style/exceptions.toml'
+COPYRIGHT_CONFIGS = ('.infra/style/copyright.toml', '.infra/style/analysis.toml')
 
 
 def project_context(tree, path):
@@ -23,7 +24,7 @@ def project_context(tree, path):
         if parent == Path('.'):
             break
         parent = parent.parent
-    for relative in dict.fromkeys((EXCEPTION_CONFIG, '.infra/style/rustfmt.toml', *manifests)):
+    for relative in dict.fromkeys((EXCEPTION_CONFIG, *COPYRIGHT_CONFIGS, '.infra/style/rustfmt.toml', *manifests)):
         if (tree / relative).exists():
             if not regular_destination(tree, relative) or not (tree / relative).is_file():
                 raise ValueError(f'项目审查上下文不是普通文件：{relative}')

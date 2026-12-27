@@ -81,6 +81,25 @@ sys.exit(report.pop('_exit', 0))
         with self.assertRaisesRegex(analysis.AnalysisError, '规则适用范围冲突'):
             getattr(analysis, 'validate_role_contract', lambda report: None)({'diagnostics': [diagnostic]})
 
+    def test_exception_snapshot_keeps_invalid_copyright_config_blocked(self):
+        config = self.tree / '.infra/style/copyright.toml'
+        config.parent.mkdir(parents=True)
+        (config.parent / 'exceptions.toml').write_text('format = 1\n')
+        config.symlink_to(self.root / 'outside-policy.toml')
+        script = self.binary.read_text().replace("report['files'] = paths", """report['files'] = paths
+config = project / '.infra/style/copyright.toml'
+if config.is_symlink() or config.is_dir():
+    report['blocked'] = [{'path': '', 'reason': 'copyright.toml must be a regular file'}]
+    report['coverage'][0]['status'] = 'blocked'
+    report['_exit'] = 2""")
+        self.binary.write_text(script)
+        overlay = {'original': b'', 'effective': b'format = 1\n', 'effective_digest': 'a' * 64,
+                   'path': '.infra/style/exceptions.toml', 'aliases': {'src/old.rs': 'src/lib.rs'}}
+        with patch('rust_style_review_paths.exception_overlay', return_value=overlay):
+            report = self.run_analysis()
+        self.assertEqual(report['exit_code'], 2)
+        self.assertIn('copyright.toml', report['blocked'][0]['reason'])
+
     def test_contradictory_fixture_documentation_is_rejected_before_review(self):
         diagnostic = self.diagnostic()
         diagnostic.update(rule_id='DOC-002', check_id='rustdoc-presence', path='tests/support/fixture/main.rs')

@@ -33,7 +33,7 @@ cargo run --manifest-path /path/to/rs-infra-style/Cargo.toml -- --project . fix
 ```
 
 `check` runs rustfmt checks and the Analyzer mechanical rules through one gate.
-`fix` runs rustfmt and then the same gate; it does not repair other source issues.
+By default, `fix` runs rustfmt and then the same gate.
 The project’s `.infra/bin/style-check.sh` and the existing CI style task use this
 gate automatically. `align-ci.sh` uses the same validation after formatting.
 
@@ -151,34 +151,68 @@ explicit review coverage. Conventional test-support directories require an
 explicit exception or semantic confirmation rather than an assumed exemption.
 
 The report binds the analyzer version, all read source/configuration bytes, and
-standard authority to SHA-256 digests. `--standards` must match the complete
-`doc/style-standard/` directory embedded at build time. When the authority
+standard authority to SHA-256 digests. `--standards` must match the snapshot
+embedded at build time, with the contents of `doc/style-standard/` at its root
+and the copyright templates under `templates/`. When the authority
 changes, build or install an analyzer from a revision with the matching snapshot.
 Project rustfmt is invoked through its configured installed toolchain,
 using stdin and `skip_children=true`; it never rewrites source. Import order is
 compared against rustfmt rather than simulated with a string sort. Detailed
 coverage and limitations are documented in [the analyzer contract](doc/analyzer.md).
 
+Use `--repository-readme` to opt into separate repository README structure
+findings. Source-only scans mark README-001 as outside file scope. The option
+binds README presence and metadata to the input digest. Bilingual semantic
+review remains a separate step.
 
+## Copyright headers and project license
 
-A higher-priority project copyright policy can be recorded in
-`.infra/style/analysis.toml`; overrides require an explicit reason:
+Set the copyright holder, first year, and license in `.infra/style/copyright.toml`.
+For example, an MIT project can use the following policy.
 
 ```toml
 format = 1
 
-[header]
 owner = "Example Team"
 minimum_year = 2020
-reason = "This project uses its established copyright identity."
+license = "MIT"
 ```
 
-The exact seven-line template remains required. Accepted single years and ranges
-beginning at `minimum_year` are preserved. Invalid or unexplained overrides block
-analysis. Use `--repository-readme` to opt into separate repository README
-structure findings; source-only scans continue to mark README-001 as outside
-file scope. This option binds README presence and metadata to the input digest;
-it does not replace bilingual semantic review.
+Run the first command to see which Rust headers need attention. Run the second
+to create the project's root `LICENSE` from the bundled MIT text.
+
+```bash
+rs-infra-style --project . copyright --check-headers
+rs-infra-style --project . copyright --write-license
+```
+
+Set `license` to a single SPDX identifier or `private`. The tool selects the
+default header template from that value and bundles full `LICENSE` templates
+for `Apache-2.0` and `MIT`. Projects without a copyright policy use the existing
+Haixing Hu, 2025, Apache-2.0 defaults. Use `fix --headers` to opt into
+source header repairs alongside formatting. The root `LICENSE` is written only
+by `copyright --write-license`. An existing `LICENSE` with different contents
+requires the explicit `--replace` option. For template selection, accepted
+years, and migration from `[header]` in `analysis.toml`, see the [Rust file header standard](doc/style-standard/rust-file-header.md).
+
+### Migrate an existing repository
+
+Preview the migration, then repeat the command without `--dry-run` to apply it.
+
+```bash
+rs-infra-style --project /path/to/repo migrate-copyright \
+  --template spdx-file-year --license MIT --owner "Example Team" \
+  --minimum-year 2020 --year 2026 --dry-run
+```
+
+The command examines tracked and unignored Rust files throughout the Git
+repository, including files outside Cargo source directories. It validates the
+entire change list before updating the headers and
+`.infra/style/copyright.toml`, and reports ambiguous headers by path.
+Omitted copyright parameters come from the current policy. New headers use
+the current UTC year unless `--year` is supplied. With a fixed year, rerunning
+the same migration leaves matching files untouched. An active legacy
+`analysis.toml` copyright override moves to the new configuration.
 
 ## Testing
 

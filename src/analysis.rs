@@ -25,8 +25,9 @@ use crate::analysis_project;
 use crate::analysis_rules;
 use crate::style_exceptions::ExceptionConfig;
 
-mod internal;
+pub(crate) mod internal;
 use internal::header_policy::HeaderPolicy;
+use internal::header_policy::current_year;
 
 /// Normative rules covered by the analysis protocol.
 pub const RULE_IDS: &[&str] = &[
@@ -63,13 +64,27 @@ pub(crate) fn digest(bytes: impl AsRef<[u8]>) -> String {
         .collect()
 }
 
+/// Files in the embedded standard snapshot, including copyright templates.
+const DOCUMENTS: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/style-standard.rs"));
+
+/// Finds a named text template in the embedded standard snapshot.
+///
+/// # Parameters
+///
+/// * `directory` - Template family inside the standard snapshot.
+/// * `name` - Template identifier without the file extension.
+fn standard_template(directory: &str, name: &str) -> Option<&'static str> {
+    let path = format!("{directory}/{name}.txt");
+    let (_, bytes) = DOCUMENTS.iter().find(|&&(file, _)| file == path)?;
+    std::str::from_utf8(bytes).ok()
+}
+
 /// Returns the authority digest compiled into this analyzer.
 ///
 /// Uses the same sorted JSON-with-spaces encoding as the review snapshot
 /// loader.
 #[must_use]
 pub fn supported_standards_digest() -> String {
-    const DOCUMENTS: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/style-standard.rs"));
     snapshot_map_digest(
         DOCUMENTS
             .iter()
@@ -150,7 +165,7 @@ pub(crate) fn excluded(path: &str) -> bool {
 ///
 /// Arguments provide the source, project context or analysis state described by
 /// this operation.
-fn validate_relative(path: &str) -> Result<()> {
+pub(crate) fn validate_relative(path: &str) -> Result<()> {
     if path.is_empty()
         || path.contains('\\')
         || path.split('/').any(|part| part.is_empty())
@@ -281,13 +296,13 @@ pub(crate) fn analyze_scoped(
         }
     }
     let header_policy = match HeaderPolicy::load(&project) {
-        Ok(policy) => policy,
+        Ok(policy) => Some(policy),
         Err(error) => {
             report.blocked.push(AnalysisIssue {
                 path: String::new(),
-                reason: format!("invalid .infra/style/analysis.toml: {error:#}"),
+                reason: format!("invalid copyright configuration: {error:#}"),
             });
-            HeaderPolicy::default()
+            None
         }
     };
     let exception_path = project.join(".infra/style/exceptions.toml");
@@ -505,10 +520,11 @@ pub(crate) fn analyze_scoped(
     }
     if report.standards_digest == report.supported_standards_digest
         && !report.blocked.iter().any(|issue| issue.path.is_empty())
+        && let Some(header_policy) = &header_policy
     {
         for path in &requested {
             if let (Some(text), Some(ast)) = (sources.get(path), parsed.get(path)) {
-                check_header(path, text, &header_policy, &mut report);
+                check_header(path, text, header_policy, &mut report);
                 let (production, tests) = roles.get(path).copied().unwrap_or((false, false));
                 report.diagnostics.extend(analysis_rules::inspect_with_context(
                     path,
@@ -588,9 +604,101 @@ fn check_header(path: &str, text: &str, policy: &HeaderPolicy, report: &mut Anal
         evidence: policy.evidence.clone(),
     });
     if !valid {
-        report.diagnostics.push(Finding { rule_id: "DOC-001".into(), check_id: "header-template".into(), severity: "error".into(), path: path.into(), line: 1, column: 1,
-            message: "Rust source must begin with the accepted seven-line copyright and license header".into(), evidence:format!("{}; observed header:\n{}",policy.evidence,text.lines().take(7).collect::<Vec<_>>().join("\n")), help: "Repair an existing nonconforming block in place; preserve an accepted copyright year; add the template only if no header exists".into(), related_locations: Vec::new() });
+        report.diagnostics.push(header_finding(path, text, policy));
     }
+}
+
+/// Builds a violation with the selected template and any preserved year.
+///
+/// # Parameters
+///
+/// * `path` - Project-relative source path.
+/// * `text` - Original Rust source.
+/// * `policy` - Selected copyright policy.
+fn header_finding(path: &str, text: &str, policy: &HeaderPolicy) -> Finding {
+    let observed = text.lines().take(policy.line_count()).collect::<Vec<_>>().join("\n");
+    let proposal = policy.proposal(text);
+    Finding {
+        rule_id: "DOC-001".into(),
+        check_id: "header-template".into(),
+        severity: "error".into(),
+        path: path.into(),
+        line: 1,
+        column: 1,
+        message: "Rust source must begin with the configured copyright header".into(),
+        evidence: format!("{}; observed header:\n{observed}", policy.evidence),
+        help: format!(
+            "Repair an existing block in place and preserve any year shown below. Resolve remaining year placeholders only when writing the header.\n{proposal}"
+        ),
+        related_locations: Vec::new(),
+    }
+}
+
+/// Checks only copyright headers, using the same policy as full analysis.
+///
+/// # Parameters
+///
+/// * `project` - Root supplying configuration and sources.
+/// * `files` - Project-relative Rust paths to inspect.
+/// * `standards` - Optional immutable standard snapshot to verify.
+pub(crate) fn header_diagnostics(
+    project: &Path,
+    files: &[String],
+    standards: Option<&Path>,
+) -> Result<Vec<crate::Diagnostic>> {
+    if let Some(directory) = standards
+        && standard_digest(directory)? != supported_standards_digest()
+    {
+        bail!("standard snapshot is not supported by this analyzer; rebuild/release against the selected authority");
+    }
+    let policy = HeaderPolicy::load(project)?;
+    let mut diagnostics = Vec::new();
+    for path in files {
+        validate_relative(path)?;
+        let text = String::from_utf8(read_safe(project, path)?).with_context(|| path.clone())?;
+        if !policy.accepts(&text) {
+            let finding = header_finding(path, &text, &policy);
+            diagnostics.push(crate::Diagnostic {
+                schema_version: 1,
+                code: finding.rule_id,
+                severity: finding.severity,
+                path: finding.path,
+                line: finding.line,
+                message: format!("{} ({})\n{}", finding.message, policy.evidence, finding.help),
+            });
+        }
+    }
+    Ok(diagnostics)
+}
+
+/// Computes safe header changes before the caller writes any files.
+///
+/// # Parameters
+///
+/// * `project` - Root supplying configuration and sources.
+/// * `files` - Project-relative Rust paths to prepare for repair.
+pub(crate) fn header_edits(project: &Path, files: &[String]) -> Result<Vec<(String, String, String)>> {
+    let policy = HeaderPolicy::load(project)?;
+    let year = current_year();
+    let mut edits = Vec::new();
+    for path in files {
+        validate_relative(path)?;
+        let source = String::from_utf8(read_safe(project, path)?).with_context(|| path.clone())?;
+        if let Some(replacement) = policy.repair(&source, year).with_context(|| path.clone())? {
+            syn::parse_file(&replacement).with_context(|| format!("repaired copyright source {path}"))?;
+            edits.push((path.clone(), source, replacement));
+        }
+    }
+    Ok(edits)
+}
+
+/// Renders the complete selected license for an explicit write operation.
+///
+/// # Parameters
+///
+/// * `project` - Root supplying copyright configuration.
+pub(crate) fn render_license(project: &Path) -> Result<String> {
+    HeaderPolicy::load(project)?.render_license()
 }
 
 /// Combines proved findings, unresolved syntax and source roles into explicit

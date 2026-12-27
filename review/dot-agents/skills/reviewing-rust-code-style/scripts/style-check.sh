@@ -68,6 +68,8 @@ print_usage() {
     echo "  STYLE_SKIP_TYPE_PATH_REGEX=${STYLE_SKIP_TYPE_PATH_REGEX}"
     echo "  STYLE_SKIP_SOURCE_TEST_PAIR_PATH_REGEX=${STYLE_SKIP_SOURCE_TEST_PAIR_PATH_REGEX}"
     echo "  STYLE_TEST_SUPPORT_DIR_REGEX=${STYLE_TEST_SUPPORT_DIR_REGEX}"
+    echo "  RUST_STYLE_ANALYZE_SCRIPT=<project root>/.infra/bin/style-analyze.sh"
+    echo "  RUST_STYLE_ANALYZER=rs-infra-style    # executable fallback without a project launcher"
     echo ""
     echo "File-level allow comments:"
     echo "  // qubit-style: allow all"
@@ -90,6 +92,65 @@ run_rule() {
     STYLE_ACTIVE_RULE="$1"
     shift
     "$@"
+}
+
+# Purpose: Run the installed Analyzer's copyright check and preserve the TSV contract.
+check_copyright_headers() {
+    local standard_directory="$1"
+    local launcher="${RUST_STYLE_ANALYZE_SCRIPT:-$PROJECT_ROOT/.infra/bin/style-analyze.sh}"
+    local requested="${RUST_STYLE_ANALYZER-rs-infra-style}"
+    local description
+    local analyzer
+    local diagnostics
+    local findings
+    local finding
+    local status=0
+    local -a args=(--project "$PROJECT_ROOT" --format json)
+
+    if [ -x "$launcher" ]; then
+        if ! description=$("$launcher" --describe-analyzer) \
+            || ! analyzer=$(jq -er '.executable | select(type == "string" and startswith("/"))' <<< "$description") \
+            || [ ! -x "$analyzer" ]; then
+            printf 'error: cannot resolve the installed Analyzer through %s\n' "$launcher" >&2
+            return 2
+        fi
+    elif [ -e "$launcher" ] || [ -L "$launcher" ] || [ -n "${RUST_STYLE_ANALYZE_SCRIPT+x}" ]; then
+        printf 'error: Analyzer launcher is unavailable: %s\n' "$launcher" >&2
+        return 2
+    elif ! analyzer=$(type -P -- "$requested"); then
+        if [ -n "${RUST_STYLE_ANALYZER+x}" ] && [ -f "$requested" ] && [ -x "$requested" ]; then
+            analyzer="$PROJECT_ROOT/$requested"
+        else
+            printf 'error: Analyzer executable is unavailable: %s; run update-infra.sh or set RUST_STYLE_ANALYZER\n' "$requested" >&2
+            return 2
+        fi
+    fi
+
+    if [ -n "$STYLE_SOURCE_DIR_EXPLICIT" ] || [ -n "$STYLE_TEST_DIR_EXPLICIT" ]; then
+        args+=(--source-dir "$STYLE_SOURCE_DIR" --test-dir "$STYLE_TEST_DIR")
+    fi
+    diagnostics=$("$analyzer" "${args[@]}" copyright --check-headers --standards "$standard_directory") || status=$?
+    if [ "$status" -gt 1 ]; then
+        printf 'error: copyright header check could not complete (exit %s)\n' "$status" >&2
+        return 2
+    fi
+
+    if ! findings=$(jq -sre --argjson status "$status" '
+        select(length == 1) | .[0] | select(type == "array")
+        | select((length > 0) == ($status == 1))
+        | select(all(.[]; .code == "DOC-001" and (.path | type == "string")
+                      and (.line | type == "number") and (.message | type == "string")))
+        | map([.code, "FAIL", .path, .line, .message] | @tsv) | join("\n")
+    ' <<< "$diagnostics"); then
+        printf 'error: invalid copyright header diagnostics from %s\n' "$analyzer" >&2
+        return 2
+    fi
+    if [ -n "$findings" ]; then
+        while IFS= read -r finding; do
+            printf '%s\n' "$finding"
+            FAILURES=$((FAILURES + 1))
+        done <<< "$findings"
+    fi
 }
 
 # Purpose: Emit the complete Rust file inventory once for one Cargo package.
@@ -213,7 +274,6 @@ run_workspace_style_checks() {
     local internal_test_root
 
     require_command cargo
-    require_command jq
     metadata=$(cargo metadata --no-deps --format-version 1)
     package_rows=$(jq -r '
         . as $metadata
@@ -270,6 +330,7 @@ main() {
     require_command dirname
     require_command find
     require_command grep
+    require_command jq
     require_command sed
     require_command tr
     require_command wc
@@ -287,6 +348,7 @@ main() {
         exit 1
     fi
     printf 'WORKSPACE\tINFO\t%s\t0\tRust style check started\n' "$PROJECT_ROOT"
+    check_copyright_headers "$standard_directory"
 
     if [ -n "$STYLE_SOURCE_DIR_EXPLICIT" ] || [ -n "$STYLE_TEST_DIR_EXPLICIT" ]; then
         source_root="$PROJECT_ROOT/$STYLE_SOURCE_DIR"

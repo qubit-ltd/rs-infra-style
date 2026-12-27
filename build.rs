@@ -5,8 +5,9 @@
 //
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
-//! Embeds the complete style standard from the analyzer's source tree.
+//! Embeds the style documents and templates from the analyzer's source tree.
 
+use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::io;
@@ -16,32 +17,38 @@ use std::path::PathBuf;
 use walkdir::WalkDir;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let standard = Path::new("doc/style-standard");
-    println!("cargo:rerun-if-changed={}", standard.display());
-
-    let mut files = Vec::new();
-    for entry in WalkDir::new(standard).follow_links(false) {
-        let entry = entry?;
-        if entry.file_type().is_dir() {
-            continue;
+    let mut files = BTreeMap::new();
+    for (directory, snapshot_prefix) in [("doc/style-standard", ""), ("templates", "templates/")] {
+        println!("cargo:rerun-if-changed={directory}");
+        let root = Path::new(directory);
+        if !fs::symlink_metadata(root)?.is_dir() {
+            return Err(io::Error::other(format!("style snapshot source must be a directory: {directory}")).into());
         }
-        if !entry.file_type().is_file() {
-            return Err(
-                io::Error::other(format!("invalid entry in style standard: {}", entry.path().display())).into(),
-            );
+        for entry in WalkDir::new(root).follow_links(false) {
+            let entry = entry?;
+            if entry.file_type().is_dir() {
+                continue;
+            }
+            if !entry.file_type().is_file() {
+                return Err(
+                    io::Error::other(format!("invalid entry in style snapshot: {}", entry.path().display())).into(),
+                );
+            }
+            let relative = entry.path().strip_prefix(root)?;
+            let name = relative
+                .to_str()
+                .ok_or_else(|| io::Error::other("style snapshot path must be UTF-8"))?
+                .replace(std::path::MAIN_SEPARATOR, "/");
+            let snapshot_name = format!("{snapshot_prefix}{name}");
+            let source_path = format!("/{directory}/{name}");
+            if files.insert(snapshot_name.clone(), source_path).is_some() {
+                return Err(io::Error::other(format!("duplicate style snapshot entry: {snapshot_name}")).into());
+            }
         }
-        let relative = entry.path().strip_prefix(standard)?;
-        let name = relative
-            .to_str()
-            .ok_or_else(|| io::Error::other("style standard path must be UTF-8"))?
-            .replace(std::path::MAIN_SEPARATOR, "/");
-        files.push(name);
     }
-    files.sort_unstable();
 
     let mut source = String::from("&[\n");
-    for name in files {
-        let path = format!("/doc/style-standard/{name}");
+    for (name, path) in files {
         source.push_str(&format!(
             "    ({name:?}, include_bytes!(concat!(env!(\"CARGO_MANIFEST_DIR\"), {path:?}))),\n"
         ));

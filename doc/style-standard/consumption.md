@@ -2,7 +2,9 @@
 
 ## 权威定位
 
-仓库：`https://github.com/qubit-ltd/rs-infra-style.git`；分支：`main`；目录：`doc/style-standard/`。
+权威仓库是 `https://github.com/qubit-ltd/rs-infra-style.git` 的 `main` 分支。
+规范文档来自 `doc/style-standard/`，版权头和许可证模板来自仓库顶层 `templates/`。
+审查快照把两者放在同一目录中，快照根目录是规范文档，模板保留在 `templates/` 下。
 `reviewing-rust-code-style` 与 `rust-style-review.sh` 不依赖本机 rs-infra-style checkout，
 不捆绑另一份可独立维护的编码规范，不用绝对或相对路径读取维护者硬盘上的规范源。
 
@@ -24,8 +26,8 @@
 一次 CLI 运行中的所有 worker 使用同一完整快照，可复制为 worktree 内的受控输入。
 每份报告/会话记录来源、commit、目录和内容摘要，派生副本不得改写规则。
 人工技能的各次会话命令也检查远程，发现变化后停止继续采纳旧结论，
-停止并释放 worker，再 sync 到新快照并复核。规则摘要覆盖整个规范目录，
-仅文件头、README 模板或验证要求改变，也不能沿用旧的完整规范通过结论。
+停止并释放 worker，再 sync 到新快照并复核。规则摘要同时覆盖规范文档和模板。仅修改版权头、许可证模板、README 模板或验证要求，
+也会使旧的完整规范通过结论失效。
 恢复已完成任务同样先检查 main；规则变化时重新排队，不直接返回旧的完成状态。
 
 过往快照保留以便追溯。维护规范必须修改权威仓库并进入 main；

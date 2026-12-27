@@ -16,11 +16,12 @@ import shutil
 import subprocess
 import tempfile
 
+from rust_style_review_contract import COPYRIGHT_CONFIGS
 from rust_style_review_merge import safe_path
 import rust_style_review_standard as standard_source
 
 SCHEMA_VERSION = 1
-ADAPTER_VERSION = 4
+ADAPTER_VERSION = 5
 STATUSES = {'pass', 'fail', 'needs_semantic_review', 'not_applicable', 'blocked'}
 
 
@@ -188,12 +189,16 @@ def _owned_inputs(tree, requested=()):
     paths = {_relative(os.fsdecode(path)) for path in outcome.stdout.split(b'\0') if path}
     paths = {path for path in paths if not path.startswith(('.codex/', '.worktree/'))}
     paths.update(requested)
+    paths.update(COPYRIGHT_CONFIGS)
     for directory in ('.infra/style', '.infra/tools'):
         root = tree / directory
         if root.is_symlink():
             raise AnalysisError(f'确定性检查配置不能是符号链接：{directory}')
         if root.is_dir():
             for current, directories, files in os.walk(root, followlinks=False):
+                directories[:] = [name for name in directories
+                                   if (Path(current) / name).relative_to(tree).as_posix()
+                                   not in COPYRIGHT_CONFIGS]
                 for name in directories:
                     child = Path(current) / name
                     if child.is_symlink():
@@ -215,6 +220,8 @@ def _owned_inputs(tree, requested=()):
             # Gitlinks are directories rather than blobs. Bind their working
             # contents, including dirty files, without traversing link targets.
             result[relative] = {'directory': True}
+            if relative in COPYRIGHT_CONFIGS:
+                continue
             for current, directories, files in os.walk(path, followlinks=False):
                 directories[:] = [name for name in directories
                                    if name not in ('.git', 'target', '.codex', '.worktree')]
@@ -426,6 +433,16 @@ def analyze(tree, paths, runtime, *, env=None):
             shutil.rmtree(analysis_tree)
         analysis_tree.mkdir()
         for relative, record in inputs.items():
+            if relative in COPYRIGHT_CONFIGS and isinstance(record, dict):
+                # Keep an invalid policy input visible to the Analyzer without
+                # copying the contents of a directory or following a symlink.
+                target = analysis_tree / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if 'symlink' in record:
+                    target.symlink_to(target.name)
+                else:
+                    target.mkdir()
+                continue
             if record is None or (isinstance(record, dict) and ('symlink' in record or 'directory' in record)):
                 continue
             source = _regular(tree, relative, required=False)

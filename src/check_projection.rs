@@ -87,7 +87,11 @@ pub(crate) fn diagnostics(report: &AnalysisReport) -> Vec<Diagnostic> {
                 &legacy_code(finding),
                 &finding.path,
                 finding.line,
-                finding.message.clone(),
+                if finding.check_id == "header-template" {
+                    format!("{}\n{}\n{}", finding.message, finding.evidence, finding.help)
+                } else {
+                    finding.message.clone()
+                },
             )
         })
         .collect();

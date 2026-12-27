@@ -568,3 +568,458 @@ fn test_source_test_pair_rule_is_opt_in_like_legacy_rs_ci() {
         "{stdout}"
     );
 }
+
+fn run_copyright(project: &Path, arguments: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_rs-infra-style"))
+        .arg("--project")
+        .arg(project)
+        .args(["--format", "json", "copyright"])
+        .args(arguments)
+        .output()
+        .expect("run copyright command")
+}
+
+#[test]
+fn test_copyright_check_headers_uses_the_diagnostic_array_contract() {
+    let project = tempdir().expect("temporary project");
+    fs::create_dir(project.path().join("src")).expect("source directory");
+    let source = project.path().join("src/lib.rs");
+    fs::write(&source, "broken Rust syntax {\n").expect("source with missing header");
+
+    let result = run_copyright(project.path(), &["--check-headers"]);
+    assert_eq!(
+        result.status.code(),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let diagnostics: Vec<serde_json::Value> = serde_json::from_slice(&result.stdout).expect("diagnostic array");
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(diagnostics[0]["code"], "DOC-001");
+    assert_eq!(diagnostics[0]["path"], "src/lib.rs");
+
+    fs::write(&source, format!("{RUST_HEADER}broken Rust syntax {{\n")).expect("source with accepted header");
+    let result = run_copyright(project.path(), &["--check-headers"]);
+    assert_eq!(
+        result.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let diagnostics: Vec<serde_json::Value> = serde_json::from_slice(&result.stdout).expect("diagnostic array");
+    assert!(diagnostics.is_empty());
+}
+
+#[test]
+fn test_copyright_check_headers_reports_invalid_configuration_as_an_error() {
+    let project = tempdir().expect("temporary project");
+    install_defaults(project.path(), ".infra/style/copyright.toml", "format = [invalid\n");
+
+    let result = run_copyright(project.path(), &["--check-headers"]);
+    assert_eq!(result.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(stderr.contains("copyright.toml"), "{stderr}");
+    let diagnostics: Vec<serde_json::Value> = serde_json::from_slice(&result.stdout).expect("diagnostic array");
+    assert_eq!(diagnostics[0]["code"], "CHECK-ERROR");
+}
+
+#[test]
+fn test_copyright_write_license_preserves_different_content_without_replace() {
+    let project = tempdir().expect("temporary project");
+    install_defaults(
+        project.path(),
+        ".infra/style/copyright.toml",
+        "format = 1\nowner = \"Example Team\"\nminimum_year = 2024\nlicense = \"MIT\"\n",
+    );
+    let license = project.path().join("LICENSE");
+    fs::write(&license, "custom license\n").expect("existing license");
+
+    let result = run_copyright(project.path(), &["--write-license"]);
+    assert_eq!(result.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(stderr.contains("--replace"), "{stderr}");
+    assert_eq!(
+        fs::read_to_string(&license).expect("unchanged license"),
+        "custom license\n"
+    );
+
+    let result = run_copyright(project.path(), &["--write-license", "--replace"]);
+    assert_eq!(
+        result.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let rendered = fs::read_to_string(&license).expect("rendered license");
+    let year = rendered
+        .strip_prefix("MIT License\n\nCopyright (c) ")
+        .and_then(|text| text.split_once(" Example Team\n"))
+        .map(|(year, _)| year)
+        .expect("rendered title and copyright attribution");
+    assert!(
+        year.len() == 4 && year.bytes().all(|byte| byte.is_ascii_digit()),
+        "{year}"
+    );
+
+    let result = run_copyright(project.path(), &["--write-license"]);
+    assert_eq!(
+        result.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(fs::read_to_string(&license).expect("identical license"), rendered);
+}
+
+#[test]
+fn test_copyright_write_license_creates_a_missing_license() {
+    let project = tempdir().expect("temporary project");
+
+    let result = run_copyright(project.path(), &["--write-license"]);
+    assert_eq!(
+        result.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let rendered = fs::read_to_string(project.path().join("LICENSE")).expect("rendered license");
+    assert!(rendered.contains("Apache License"), "{rendered}");
+}
+
+#[test]
+fn test_copyright_write_license_rejects_a_directory() {
+    let project = tempdir().expect("temporary project");
+    let license = project.path().join("LICENSE");
+    fs::create_dir(&license).expect("directory at license path");
+
+    let result = run_copyright(project.path(), &["--write-license", "--replace"]);
+    assert_eq!(result.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(stderr.contains("regular file"), "{stderr}");
+    assert!(license.is_dir());
+}
+
+#[cfg(unix)]
+#[test]
+fn test_copyright_write_license_rejects_a_symbolic_link() {
+    use std::os::unix::fs::symlink;
+
+    let project = tempdir().expect("temporary project");
+    let license = project.path().join("LICENSE");
+    let target = project.path().join("license-target");
+    fs::write(&target, "target license\n").expect("license link target");
+    symlink(&target, &license).expect("symlink at license path");
+
+    let result = run_copyright(project.path(), &["--write-license", "--replace"]);
+    assert_eq!(result.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(stderr.contains("symbolic link"), "{stderr}");
+    assert!(license.is_symlink());
+    assert_eq!(
+        fs::read_to_string(target).expect("unchanged target"),
+        "target license\n"
+    );
+}
+
+#[test]
+fn test_copyright_fix_headers_only_writes_during_a_real_fix() {
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
+
+    let project = formatter_project();
+    let source = project.path().join("src/main.rs");
+    let body = "/// Runs the formatter fixture.\nfn main() {\n    let _value = 1;\n}\n";
+    fs::write(&source, body).expect("source with missing header");
+    #[cfg(unix)]
+    fs::set_permissions(&source, fs::Permissions::from_mode(0o750)).expect("set original source permissions");
+
+    for arguments in [&["fix", "--headers", "--dry-run"][..], &["fix", "--headers"]] {
+        let result = Command::new(env!("CARGO_BIN_EXE_rs-infra-style"))
+            .arg("--project")
+            .arg(project.path())
+            .args(arguments)
+            .env_remove("RS_INFRA_STYLE_TOOLCHAIN")
+            .env_remove("RS_INFRA_STYLE_RUSTFMT_CONFIG")
+            .output()
+            .expect("run header fix");
+        assert_eq!(
+            result.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let contents = fs::read_to_string(&source).expect("source after fix");
+        if arguments.contains(&"--dry-run") {
+            assert_eq!(contents, body);
+        } else {
+            assert!(contents.contains("SPDX-License-Identifier: Apache-2.0"), "{contents}");
+            assert!(contents.contains("\n  let _value = 1;\n"), "{contents}");
+        }
+        assert!(!project.path().join("LICENSE").exists());
+    }
+    #[cfg(unix)]
+    assert_eq!(
+        fs::metadata(&source).expect("source metadata").permissions().mode() & 0o777,
+        0o750
+    );
+}
+
+#[test]
+fn test_copyright_fix_headers_rejects_ambiguous_edits_before_writing() {
+    let project = formatter_project();
+    let missing = project.path().join("src/a.rs");
+    let ambiguous = project.path().join("src/z.rs");
+    let missing_source = "fn a() {}\n";
+    let ambiguous_source = "// Keep this file comment.\n// Copyright 2025 Example Team\nfn z() {}\n";
+    fs::write(&missing, missing_source).expect("source with missing header");
+    fs::write(&ambiguous, ambiguous_source).expect("source with ambiguous header");
+
+    let result = Command::new(env!("CARGO_BIN_EXE_rs-infra-style"))
+        .arg("--project")
+        .arg(project.path())
+        .args(["fix", "--headers"])
+        .output()
+        .expect("run header fix");
+
+    assert_eq!(result.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        stderr.contains("src/z.rs") && stderr.contains("cannot safely"),
+        "{stderr}"
+    );
+    assert_eq!(fs::read_to_string(&missing).expect("original source"), missing_source);
+    assert_eq!(
+        fs::read_to_string(&ambiguous).expect("original source"),
+        ambiguous_source
+    );
+}
+
+#[test]
+fn test_copyright_fix_keeps_the_year_and_adjacent_comments() {
+    let project = formatter_project();
+    let source = project.path().join("src/main.rs");
+    let body = "// -----------\n// Copyright risks are discussed in policy P-42.\n/// Runs the formatter fixture.\nfn main() {}\n";
+    let malformed = RUST_HEADER
+        .replace("    Copyright (c) 2025 - 2026", " Copyright (c) 2025")
+        .replace("Version 2.0.", "Version 2.0");
+    fs::write(&source, format!("{malformed}{body}")).expect("source with a malformed header");
+
+    let result = Command::new(env!("CARGO_BIN_EXE_rs-infra-style"))
+        .arg("--project")
+        .arg(project.path())
+        .args(["fix", "--headers"])
+        .output()
+        .expect("run header fix");
+
+    assert_eq!(
+        result.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let contents = fs::read_to_string(&source).expect("repaired header and source");
+    assert_eq!(
+        contents,
+        format!("{}{body}", RUST_HEADER.replace("2025 - 2026", "2025"))
+    );
+}
+
+#[test]
+fn test_copyright_check_headers_rejects_a_mismatched_standard() {
+    let project = formatter_project();
+    let directory = tempfile::tempdir().expect("alternate standard directory");
+    fs::write(directory.path().join("template.txt"), "// Alternate template.\n").expect("alternate standard");
+    let result = Command::new(env!("CARGO_BIN_EXE_rs-infra-style"))
+        .arg("--project")
+        .arg(project.path())
+        .args(["copyright", "--check-headers", "--standards"])
+        .arg(directory.path())
+        .output()
+        .expect("run standalone header check");
+    assert_eq!(result.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(stderr.contains("standard snapshot is not supported"), "{stderr}");
+}
+
+#[test]
+fn test_migrate_copyright_rewrites_the_repository_and_configuration() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    let git = Command::new("git").arg("init").arg("-q").arg(root).output().unwrap();
+    assert!(git.status.success());
+    fs::create_dir_all(root.join("tools")).unwrap();
+    fs::create_dir_all(root.join("src")).unwrap();
+    let source = root.join("src/lib.rs");
+    let extra = root.join("tools/extra.rs");
+    let body = "//! Original docs.\n\npub struct Example;\n";
+    let original = format!("{RUST_HEADER}{body}");
+    fs::write(&source, &original).unwrap();
+    let extra_body = format!("// Licensed under the feature name in the metadata.\n{body}");
+    fs::write(&extra, &extra_body).unwrap();
+    fs::write(root.join(".gitignore"), "tools/\n").unwrap();
+    assert!(
+        Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(["add", "-f", "--", "tools/extra.rs"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let config = root.join(".infra/style/copyright.toml");
+
+    let run = |dry_run: bool| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_rs-infra-style"));
+        command.arg("--project").arg(root).args([
+            "migrate-copyright",
+            "--template",
+            "spdx-file-year",
+            "--license",
+            "MIT",
+            "--owner",
+            "Example Team",
+            "--minimum-year",
+            "2020",
+            "--year",
+            "2024",
+        ]);
+        if dry_run {
+            command.arg("--dry-run");
+        }
+        let result = command.output().unwrap();
+        assert_eq!(
+            result.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        String::from_utf8(result.stdout).unwrap()
+    };
+    let preview = run(true);
+    assert!(preview.contains("tools/extra.rs") && preview.contains(".infra/style/copyright.toml"));
+    assert!(!config.exists());
+    assert_eq!(fs::read_to_string(&source).unwrap(), original);
+
+    run(false);
+    let expected = format!("// Copyright (c) 2024 Example Team.\n// SPDX-License-Identifier: MIT\n{body}");
+    assert_eq!(fs::read_to_string(&source).unwrap(), expected);
+    assert_eq!(
+        fs::read_to_string(&extra).unwrap(),
+        format!("// Copyright (c) 2024 Example Team.\n// SPDX-License-Identifier: MIT\n{extra_body}")
+    );
+    let config: toml::Value = toml::from_str(&fs::read_to_string(config).unwrap()).unwrap();
+    assert_eq!(config["header"]["template"].as_str(), Some("spdx-file-year"));
+    assert_eq!(config["license"].as_str(), Some("MIT"));
+    assert_eq!(config["owner"].as_str(), Some("Example Team"));
+    assert_eq!(config["minimum_year"].as_integer(), Some(2020));
+    assert!(run_copyright(root, &["--check-headers"]).status.success());
+    assert!(run(false).contains("0 file(s)"));
+
+    let conflicting = expected.replacen(
+        "//! Original docs.",
+        "// SPDX-License-Identifier: GPL-3.0-only\n//! Original docs.",
+        1,
+    );
+    fs::write(&source, &conflicting).unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_rs-infra-style"))
+        .arg("--project")
+        .arg(root)
+        .args(["migrate-copyright", "--template", "spdx-file-year"])
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(2));
+    assert!(
+        String::from_utf8(result.stderr)
+            .unwrap()
+            .contains("another copyright or SPDX notice")
+    );
+    assert_eq!(fs::read_to_string(source).unwrap(), conflicting);
+}
+
+#[test]
+fn test_migrate_copyright_preflights_legacy_migration_and_preserves_unrelated_comments() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    assert!(
+        Command::new("git")
+            .arg("init")
+            .arg("-q")
+            .arg(root)
+            .status()
+            .unwrap()
+            .success()
+    );
+    fs::create_dir_all(root.join(".infra/style")).unwrap();
+    let legacy = root.join(".infra/style/analysis.toml");
+    let old_policy =
+        "format = 1\n[header]\nowner = \"Legacy Team\"\nminimum_year = 2020\nreason = \"Existing identity\"\n";
+    fs::write(&legacy, old_policy).unwrap();
+    let source = root.join("script.rs");
+    let ambiguous = root.join("z.rs");
+    let body = "/* This describes the implementation. */\nfn main() {}\n";
+    let old_header = "/*\n * Copyright (c) 2022 Legacy Team.\n * SPDX-License-Identifier: Apache-2.0\n */\n";
+    fs::write(&source, format!("{old_header}{body}")).unwrap();
+    let conflicting = "// Copyright (c) 2021 First owner.\n// Copyright (c) 2022 Second owner.\nfn main() {}\n";
+    fs::write(&ambiguous, conflicting).unwrap();
+    fs::write(root.join(".gitignore"), "ignored.rs\n").unwrap();
+    fs::write(root.join("ignored.rs"), "fn main() {}\n").unwrap();
+
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_rs-infra-style"))
+            .arg("--project")
+            .arg(root)
+            .args([
+                "migrate-copyright",
+                "--template",
+                "spdx",
+                "--license",
+                "MIT",
+                "--year",
+                "2024",
+            ])
+            .output()
+            .unwrap()
+    };
+    let result = run();
+    assert_eq!(result.status.code(), Some(2));
+    let stderr = String::from_utf8(result.stderr).unwrap();
+    assert!(
+        stderr.contains("z.rs") && stderr.contains("multiple copyright"),
+        "{stderr}"
+    );
+    assert_eq!(fs::read_to_string(&source).unwrap(), format!("{old_header}{body}"));
+    assert_eq!(fs::read_to_string(&legacy).unwrap(), old_policy);
+    assert!(!root.join(".infra/style/copyright.toml").exists());
+
+    let second = "// Copyright (c) 2022 Second owner.\n// SPDX-License-Identifier: GPL-3.0-only\nfn main() {}\n";
+    for prefix in [
+        RUST_HEADER.replace("2025 - 2026 Haixing Hu", "2020 - 2022 Legacy Team"),
+        old_header.to_owned(),
+        "/* This describes the implementation. */\n".to_owned(),
+    ] {
+        fs::write(&ambiguous, format!("{prefix}{second}")).unwrap();
+        let result = run();
+        assert_eq!(result.status.code(), Some(2));
+        let stderr = String::from_utf8(result.stderr).unwrap();
+        assert!(stderr.contains("z.rs") && stderr.contains("copyright"), "{stderr}");
+        assert_eq!(fs::read_to_string(&source).unwrap(), format!("{old_header}{body}"));
+        assert_eq!(fs::read_to_string(&legacy).unwrap(), old_policy);
+        assert!(!root.join(".infra/style/copyright.toml").exists());
+    }
+
+    fs::write(ambiguous, "fn main() {}\n").unwrap();
+    let result = run();
+    assert_eq!(
+        result.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(source).unwrap(),
+        format!("// Copyright (c) 2020 - 2024 Legacy Team.\n// SPDX-License-Identifier: MIT\n{body}")
+    );
+    assert_eq!(fs::read_to_string(legacy).unwrap(), "format = 1\n");
+    assert_eq!(fs::read_to_string(root.join("ignored.rs")).unwrap(), "fn main() {}\n");
+    assert!(run_copyright(root, &["--check-headers"]).status.success());
+}

@@ -9,7 +9,7 @@
 | 文档 | 内容与适用范围 |
 | --- | --- |
 | [编码规范](rust-coding-standard.md) | 19 个稳定规则 ID、组织、导入、Rustdoc、测试结构、属性、复杂度、README 与风格修正验证 |
-| [Rust 文件头](rust-file-header.md) | DOC-001 的完整七行模板与年份保留/修复规则 |
+| [Rust 文件头与项目许可证](rust-file-header.md) | DOC-001 的版权策略、文件头模板、年份保留与修复规则、根目录许可证生成 |
 | [双语 README](readme-structure.md) | README-001 的元数据、徽章与末尾章节模板 |
 | [日常开发约定](development-conventions.md) | 参数、错误、并发与日常行为验证 |
 | [开发验证](development-validation.md) | 开发验收的测试、benchmark、fuzz、Clippy、CI 边界 |

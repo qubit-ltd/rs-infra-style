@@ -19,6 +19,7 @@ from urllib.parse import unquote, urlsplit
 
 REPOSITORY = 'https://github.com/qubit-ltd/rs-infra-style.git'
 SOURCE = 'doc/style-standard'
+TEMPLATE_SOURCE = 'templates'
 REQUIRED = ('README.md', 'rust-coding-standard.md', 'rust-file-header.md', 'readme-structure.md')
 _snapshot: Path | None = None
 _process_lock = threading.RLock()
@@ -111,7 +112,8 @@ def _valid(snapshot, commit, repository):
         files = _files(snapshot / 'style-standard')
         return (manifest.get('commit') == commit and manifest.get('branch') == 'main'
                 and manifest.get('repository') == repository
-                and manifest.get('source') == SOURCE and manifest.get('files') == files
+                and manifest.get('source') == SOURCE and manifest.get('template_source') == TEMPLATE_SOURCE
+                and manifest.get('files') == files
                 and _complete(snapshot / 'style-standard'))
     except (OSError, ValueError, TypeError):
         return False
@@ -155,23 +157,27 @@ def ensure_current(*, cache_root=None, repository=REPOSITORY):
             bundle = stage / 'bundle'
             docs = bundle / 'style-standard'
             docs.mkdir(parents=True)
-            tree = _git('ls-tree', '-rz', commit, '--', SOURCE + '/', cwd=checkout)
+            tree = _git('ls-tree', '-rz', commit, '--', SOURCE, TEMPLATE_SOURCE, cwd=checkout)
             for record in tree.split(b'\0'):
                 if not record:
                     continue
                 metadata, raw_name = record.split(b'\t', 1)
                 mode, kind, blob = metadata.decode().split()
-                relative = PurePosixPath(raw_name.decode()).relative_to(SOURCE)
+                path = PurePosixPath(raw_name.decode())
+                relative = path.relative_to(SOURCE) if path.is_relative_to(SOURCE) else path
                 if (mode not in ('100644', '100755') or kind != 'blob'
+                        or relative == PurePosixPath(TEMPLATE_SOURCE)
                         or relative.is_absolute() or '..' in relative.parts):
                     raise RuntimeError('远程规范必须只包含普通文件，不能包含链接或子模块')
                 target = docs.joinpath(*relative.parts)
+                if target.exists():
+                    raise RuntimeError(f'远程规范快照包含重复路径：{relative}')
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(_git('cat-file', 'blob', blob, cwd=checkout))
             if not _complete(docs):
                 raise RuntimeError('远程规范不完整，缺少必需文档；保留已有快照')
             manifest = {'repository': repository, 'branch': 'main', 'commit': commit,
-                        'source': SOURCE, 'files': _files(docs)}
+                        'source': SOURCE, 'template_source': TEMPLATE_SOURCE, 'files': _files(docs)}
             (bundle / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
             if not _valid(bundle, commit, repository):
                 raise RuntimeError('远程规范缓存完整性校验失败')

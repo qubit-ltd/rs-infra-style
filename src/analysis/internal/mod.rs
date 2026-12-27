@@ -7,4 +7,6 @@
 // =============================================================================
 //! Private analysis policy helpers.
 
+pub(crate) mod copyright_config;
 pub(crate) mod header_policy;
+mod header_template;

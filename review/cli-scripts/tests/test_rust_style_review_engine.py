@@ -260,6 +260,47 @@ class EngineTests(unittest.TestCase):
                 'coverage': [{'path': 'src/lib.rs', 'rule_id': 'DOC-001', 'status': 'pass'}]})
         self.assertEqual(result['changes'], {})
 
+    def test_copyright_diagnostic_targets_the_file_header_and_preserves_help(self):
+        header = '// Copyright {{header.years}} Example Authors\n// SPDX-License-Identifier: MIT'
+        help_text = 'Resolve remaining year placeholders when writing the header.\n' + header
+        diagnostic = {'path': 'src/lib.rs', 'check_id': 'header-template', 'rule_id': 'DOC-001',
+                      'severity': 'error', 'line': 1, 'column': 1,
+                      'message': 'Header differs', 'evidence': 'template mit',
+                      'help': help_text, 'related_locations': []}
+
+        def agent(command, log, prompt, env):
+            self.assertIn('用该文件的 help 中建议的注释块修正文件头', prompt)
+            self.assertIn('按 help 说明填充剩余年份占位符', prompt)
+            self.assertIn(json.dumps(help_text, ensure_ascii=False), prompt)
+            result = self.result()
+            rule = next(item for item in result['rules'] if item['id'] == 'DOC-001')
+            rule.update(status='FAIL', evidence=engine.diagnostic_token(diagnostic) + ' 文件头不匹配')
+            return self.agent(result)(command, log, prompt, env)
+
+        engine.review_one(self.tree, 'src/lib.rs', self.root / 'logs', run_agent=agent,
+                          mode='review', mechanical_report={'diagnostics': [diagnostic]})
+
+    def test_new_or_changed_copyright_config_invalidates_accepted_review(self):
+        logs = self.root / 'logs'
+        config = self.tree / '.infra/style/copyright.toml'
+        calls = []
+
+        def agent(command, log, prompt, env):
+            calls.append(prompt)
+            return self.agent(self.result())(command, log, prompt, env)
+
+        engine.review_one(self.tree, 'src/lib.rs', logs, run_agent=agent)
+        engine.review_one(self.tree, 'src/lib.rs', logs, run_agent=agent)
+        self.assertEqual(len(calls), 1)
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text('format = 1\nowner = "Example Authors"\nminimum_year = 2020\nlicense = "MIT"\n')
+        engine.review_one(self.tree, 'src/lib.rs', logs, run_agent=agent)
+        engine.review_one(self.tree, 'src/lib.rs', logs, run_agent=agent)
+        self.assertEqual(len(calls), 2)
+        config.write_text('format = 1\nowner = "Example Authors"\nminimum_year = 2020\nlicense = "Apache-2.0"\n')
+        engine.review_one(self.tree, 'src/lib.rs', logs, run_agent=agent)
+        self.assertEqual(len(calls), 3)
+
     def test_external_trait_contract_is_readonly_context_not_project_style_debt(self):
         def agent(command, log, prompt, env):
             self.assertIn('第三方 trait 声明是只读上下文', prompt)

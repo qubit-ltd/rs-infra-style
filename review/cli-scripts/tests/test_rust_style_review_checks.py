@@ -13,6 +13,26 @@ sys.path.insert(0, str(SCRIPT.parent))
 
 
 class FinalChecksTests(unittest.TestCase):
+    def test_alignment_repair_uses_the_analyzer_copyright_suggestion_from_its_log(self):
+        header = '// Copyright Example Authors\n// SPDX-License-Identifier: MIT'
+        self.script("grep -q 'SPDX-License-Identifier: MIT' src/lib.rs || {\n"
+                    f"  printf '%s\\n' 'src/lib.rs:1: header-template' '{header}'; exit 1;\n}}")
+        calls = []
+
+        def repair(command, log, prompt, env):
+            calls.append(prompt)
+            self.assertIn('DOC-001', prompt)
+            self.assertIn('按日志中对应文件的完整建议文件头', prompt)
+            diagnostic_log = next((self.runtime / 'logs').rglob('alignment-01.log'))
+            self.assertIn(header, diagnostic_log.read_text())
+            source = self.tree / 'src/lib.rs'
+            source.write_text(header + '\n\n' + source.read_text())
+            return subprocess.CompletedProcess(command, 0)
+
+        result = self.finalize(repair)
+        self.assertTrue(result['ok'], result)
+        self.assertEqual(len(calls), 1)
+
     def test_infra_revision_failure_is_environment_blocker_without_source_repair(self):
         self.script("echo '✅ Rust style operation completed successfully.'\n"
                     "echo '❌ rs-infra-tools: failed: main branch returned no revision'\nexit 1")

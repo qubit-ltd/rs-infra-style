@@ -15,12 +15,17 @@ use std::fs;
 use std::process;
 
 use anyhow::Result;
+use anyhow::bail;
 use clap::Parser;
 use qubit_infra_style::CheckFailure;
+use qubit_infra_style::CopyrightMigration;
 use qubit_infra_style::Diagnostic;
+use qubit_infra_style::check_headers;
 use qubit_infra_style::check_project;
 use qubit_infra_style::fix_project;
+use qubit_infra_style::fix_project_with_headers;
 use qubit_infra_style::print_diagnostics;
+use qubit_infra_style::write_license;
 
 use crate::cli::Cli;
 use crate::command::Command;
@@ -72,16 +77,24 @@ fn main() {
         }
     }
     let json = cli.format == Format::Json;
-    let is_check = matches!(&cli.command, Command::Check);
+    let is_migration = matches!(&cli.command, Command::MigrateCopyright { .. });
+    let is_check = matches!(
+        &cli.command,
+        Command::Check
+            | Command::Copyright {
+                check_headers: true,
+                ..
+            }
+    );
     match run(cli) {
         Ok(success) => {
-            if json {
+            if json && !is_migration {
                 let icon = if success { "✅" } else { "❌" };
                 eprintln!(
                     "{icon} Rust mechanical style checks {}; semantic review remains separate.",
                     if success { "passed" } else { "failed" }
                 );
-            } else if success && !is_check {
+            } else if success && !is_check && !is_migration {
                 println!("✅ Rust style operation completed successfully.");
             }
             if !success {
@@ -141,7 +154,62 @@ fn run(cli: Cli) -> Result<bool> {
             print_diagnostics(&diagnostics, cli.format == Format::Json)?;
             Ok(diagnostics.is_empty())
         }
-        Command::Fix { dry_run } => {
+        Command::Copyright {
+            check_headers: true,
+            standards,
+            ..
+        } => {
+            let diagnostics = check_headers(
+                &project,
+                cli.source_dir.as_deref(),
+                cli.test_dir.as_deref(),
+                standards.as_deref(),
+            )?;
+            print_diagnostics(&diagnostics, cli.format == Format::Json)?;
+            Ok(diagnostics.is_empty())
+        }
+        Command::Copyright { replace, .. } => {
+            write_license(&project, replace)?;
+            Ok(true)
+        }
+        Command::MigrateCopyright {
+            template,
+            owner,
+            minimum_year,
+            license,
+            year,
+            dry_run,
+        } => {
+            if cli.source_dir.is_some() || cli.test_dir.is_some() {
+                bail!("migrate-copyright always operates on the whole repository");
+            }
+            let paths = (CopyrightMigration {
+                template,
+                owner,
+                minimum_year,
+                license,
+                year,
+            })
+            .apply(&project, dry_run)?;
+            if cli.format == Format::Json {
+                println!("{}", serde_json::to_string_pretty(&paths)?);
+            } else {
+                for path in &paths {
+                    println!("{path}");
+                }
+                let verb = if dry_run { "Would update" } else { "Updated" };
+                println!("{verb} {} file(s).", paths.len());
+            }
+            Ok(true)
+        }
+        Command::Fix { dry_run, headers: true } => {
+            fix_project_with_headers(&project, cli.source_dir.as_deref(), cli.test_dir.as_deref(), dry_run)?;
+            Ok(true)
+        }
+        Command::Fix {
+            dry_run,
+            headers: false,
+        } => {
             fix_project(&project, cli.source_dir.as_deref(), cli.test_dir.as_deref(), dry_run)?;
             Ok(true)
         }
