@@ -96,11 +96,27 @@ def _selection(session):
     return session.get('selection_mode', 'all') == 'analyzer_errors'
 
 
+def _dirty_seed(session, tree):
+    seed_path = session.get('seed_integration')
+    if not _selection(session) or not seed_path or session.get('legacy'):
+        return None
+    seed = Path(seed_path)
+    return seed if seed != tree else None
+
+
 def _changes(session, tree):
     if not _selection(session):
         return style_changes(tree)
-    return {path for path in status_paths(tree)
-            if not path.startswith(('.codex/', '.worktree/'))}
+    changed = set(status_paths(tree))
+    seed = _dirty_seed(session, tree)
+    if seed is None:
+        return changed
+    # Worker and integration trees start from the caller's working copy, not
+    # from HEAD alone. Include seed paths so a return to HEAD counts as an edit.
+    candidates = changed | set(status_paths(seed))
+    before = fingerprint(seed, candidates)
+    after = fingerprint(tree, candidates)
+    return {path for path in candidates if before[path] != after[path]}
 
 
 def _project_paths(tree):
@@ -1187,6 +1203,7 @@ def _execute_session(session, runtime, *, model=None, env=None, mode='fix', skip
             result = merge_into_tree(integration, Path(worker['tree']), session['head'],
                 runtime / 'integration-merges' / f'{integration.name}-worker-{number}',
                 remaining, run_codex=run_codex, model=model, env=env,
+                base_tree=_dirty_seed(session, integration),
                 defer_context_findings=True,
                 related_paths=set().union(*(set(item['approved']) for item in session['workers'])))
             for finding in result.get('context_findings', []):
@@ -1304,6 +1321,7 @@ def _execute_session(session, runtime, *, model=None, env=None, mode='fix', skip
           f'  合并现场目录：{runtime / "writeback-v3"}', flush=True)
     result = write_back(Path(session['repo']), integration, session['head'], runtime / 'writeback-v3',
                         paths, run_codex=run_codex, model=model, env=env,
+                        base_tree=_dirty_seed(session, integration),
                         validate=lambda merged, planned: finalize_style(
                             merged, Path(merged).parent, planned, run_codex=run_codex,
                             model=model, env=env, alignment=False, allow_repair=False,

@@ -1176,6 +1176,40 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(pipeline.main(['--resume', str(self.run)]), 0)
         self.assertEqual(execute.call_args.args[0]['selection_mode'], 'analyzer_errors')
 
+    def test_fix_integration_compares_changes_against_dirty_seed(self):
+        unchanged = 'outside.rs'
+        restored = 'src/lib.rs'
+        generated = 'related.rs'
+        for tree in (self.integration, self.worker):
+            (tree / unchanged).write_text('pub fn previous_edit() {}\n')
+        (self.integration / restored).write_text('pub fn previous_version() {}\n')
+        (self.worker / generated).write_text('pub fn new_style_module() {}\n')
+        session = {'selection_mode': 'analyzer_errors',
+                   'seed_integration': str(self.integration),
+                   'initial_scan_paths': [restored]}
+
+        self.assertEqual(pipeline._changes(session, self.worker), {restored, generated})
+        self.assertEqual(pipeline._selection_sources(session, self.worker), {restored, generated})
+
+    def test_fix_writeback_uses_dirty_seed_for_changes_to_same_line(self):
+        path = 'src/lib.rs'
+        for tree in (self.repo, self.integration):
+            (tree / path).write_text('pub fn previous_edit() {}\n')
+        refined = 'pub fn previous_edit() { /* documented intent */ }\n'
+        (self.worker / path).write_text(refined)
+        session = {'selection_mode': 'analyzer_errors',
+                   'seed_integration': str(self.integration)}
+
+        def unexpected_agent(*args, **kwargs):
+            self.fail('The caller baseline should make a conflict-free merge possible')
+
+        result = pipeline.write_back(self.repo, self.worker, self.head,
+                                     self.run / 'dirty-scope-writeback', {path},
+                                     run_codex=unexpected_agent,
+                                     base_tree=pipeline._dirty_seed(session, self.worker))
+        self.assertEqual(result['applied_paths'], [path])
+        self.assertEqual((self.repo / path).read_text(), refined)
+
     def test_fix_integration_fresh_clean_changes_do_not_get_semantic_review(self):
         self.legacy(self.result())
         session = pipeline.read_legacy_session(self.run)
