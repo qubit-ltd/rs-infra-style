@@ -74,6 +74,9 @@ rs-infra-style --project . check
 rs-infra-style --project . fix
 ```
 
+从 Cargo 工作区根目录运行时，格式化工具选择工作区的所有包。
+将 `--project` 指向成员目录则只格式化该成员。
+
 运行前须安装指定工具链及其 rustfmt 组件。`RS_INFRA_STYLE_TOOLCHAIN` 选择
 `cargo +<toolchain> fmt`。变量未设置或值为空时，工具读取
 `.infra/tools/defaults.toml` 中的 `nightly_toolchain`。
@@ -176,8 +179,9 @@ rs-infra-style --project /path/to/repo migrate-copyright \
   --minimum-year 2020 --year 2026 --dry-run
 ```
 
-命令检查整个 Git 仓库中已跟踪及未被忽略的 Rust 文件，也包括 Cargo
-源码目录以外的文件。它先核验全部改动，再写入文件头和
+命令检查 `--project` 目录（默认是当前目录）下已跟踪及未被忽略的 Rust 文件，
+也包括 Cargo 源码目录以外的文件。指定 Git 仓库根目录可迁移整个工作树，
+指定 crate 目录则仅迁移该目录下的文件。命令先核验全部改动，再写入文件头和
 `.infra/style/copyright.toml`。遇到无法安全识别的旧头会报告路径。
 省略的版权参数沿用当前策略，新写入的文件头默认使用 UTC 当前年份。
 指定 `--year` 可以固定年份，同样的命令重复执行时会跳过已匹配的文件。

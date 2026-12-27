@@ -46,7 +46,8 @@ pub(crate) enum Command {
         #[arg(long, requires = "write_license")]
         replace: bool,
     },
-    /// Migrate every repository Rust file to a named copyright header.
+    /// Migrate tracked and unignored Rust files under --project to a named
+    /// copyright header.
     MigrateCopyright {
         /// Name of a bundled Rust copyright header template.
         #[arg(long)]

@@ -84,6 +84,9 @@ rs-infra-style --project . check
 rs-infra-style --project . fix
 ```
 
+For a Cargo workspace root, the formatter selects all workspace packages.
+Point `--project` to a member directory to format only that member.
+
 Install that toolchain with its rustfmt component before running the commands.
 `RS_INFRA_STYLE_TOOLCHAIN` selects `cargo +<toolchain> fmt`. With an unset or empty
 override, the tool reads `nightly_toolchain` from `.infra/tools/defaults.toml`.
@@ -205,8 +208,10 @@ rs-infra-style --project /path/to/repo migrate-copyright \
   --minimum-year 2020 --year 2026 --dry-run
 ```
 
-The command examines tracked and unignored Rust files throughout the Git
-repository, including files outside Cargo source directories. It validates the
+The command examines tracked and unignored Rust files under `--project`
+(the current directory by default), including files outside Cargo source
+directories. Use the Git repository root to migrate the whole worktree or a
+crate directory to migrate only its subtree. It validates the
 entire change list before updating the headers and
 `.infra/style/copyright.toml`, and reports ambiguous headers by path.
 Omitted copyright parameters come from the current policy. New headers use

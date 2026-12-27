@@ -197,6 +197,48 @@ fn test_formatter_config_controls_fix_and_check() {
     );
 }
 
+#[test]
+fn test_formatter_targets_only_the_selected_workspace_member() {
+    let workspace = formatter_project();
+    let root = workspace.path().canonicalize().expect("workspace path");
+    let member = root.join("member");
+    fs::create_dir_all(member.join("src")).expect("member source directory");
+    let manifest = root.join("Cargo.toml");
+    let root_package = fs::read_to_string(&manifest).expect("root package manifest");
+    fs::write(
+        &manifest,
+        format!("{root_package}\n[workspace]\nmembers = [\"member\"]\n"),
+    )
+    .expect("workspace manifest");
+    fs::write(
+        member.join("Cargo.toml"),
+        "[package]\nname = \"selected-member\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )
+    .expect("member manifest");
+    let root_source = root.join("src/main.rs");
+    let original = fs::read_to_string(&root_source).expect("root source");
+    let member_source = member.join("src/main.rs");
+    fs::write(&member_source, &original).expect("member source");
+    install_rustfmt(&member, "tab_spaces = 2\n");
+    install_defaults(&member, ".infra/tools/defaults.toml", configured_tool_defaults());
+
+    for (project, operation) in [(&member, "fix"), (&member, "check"), (&root, "fix")] {
+        let result = Command::new(env!("CARGO_BIN_EXE_rs-infra-style"))
+            .arg("--project")
+            .arg(project)
+            .arg(operation)
+            .env_remove("RS_INFRA_STYLE_TOOLCHAIN")
+            .output()
+            .expect("run formatter");
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+
+        let formatted = original.replace("    let", "  let");
+        assert_eq!(fs::read_to_string(&member_source).expect("member source"), formatted);
+        let expected = if project == &root { &formatted } else { &original };
+        assert_eq!(fs::read_to_string(&root_source).expect("root source"), *expected);
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn test_formatter_forwards_toolchain_and_config_for_both_modes() {
@@ -210,7 +252,7 @@ fn test_formatter_forwards_toolchain_and_config_for_both_modes() {
     // below.
     fs::write(
         &cargo,
-        "#!/bin/sh\nif [ \"$1\" = metadata ]; then printf '{\"packages\":[{\"name\":\"formatter-fixture\"},{\"name\":\"second-member\"}]}\\n'; exit 0; fi\nprintf '%s\\n' \"$@\" > \"$FMT_ARGUMENTS\"\nexit 42\n",
+        "#!/bin/sh\nif [ \"$1\" = metadata ]; then printf '{\"workspace_root\":\"%s\",\"packages\":[{\"name\":\"formatter-fixture\"},{\"name\":\"second-member\"}]}\\n' \"$PWD\"; exit 0; fi\nprintf '%s\\n' \"$@\" > \"$FMT_ARGUMENTS\"\nexit 42\n",
     )
     .expect("fake cargo");
     fs::set_permissions(&cargo, fs::Permissions::from_mode(0o755)).expect("executable cargo");
@@ -270,7 +312,7 @@ fn test_formatter_uses_project_toolchain_defaults_and_override() {
     fs::write(
         &cargo,
         r#"#!/bin/sh
-if [ "$1" = metadata ]; then printf '{"packages":[{"name":"formatter-fixture"}],"workspace_members":[]}\n'; exit 0; fi
+if [ "$1" = metadata ]; then printf '{"workspace_root":"%s","packages":[{"name":"formatter-fixture"}]}\n' "$PWD"; exit 0; fi
 printf 'BEGIN\n' >> "$FMT_ARGUMENTS"
 printf '%s\n' "$@" >> "$FMT_ARGUMENTS"
 printf 'END\n' >> "$FMT_ARGUMENTS"
@@ -934,6 +976,65 @@ fn test_migrate_copyright_rewrites_the_repository_and_configuration() {
             .contains("another copyright or SPDX notice")
     );
     assert_eq!(fs::read_to_string(source).unwrap(), conflicting);
+}
+
+#[test]
+fn test_migrate_copyright_limits_edits_to_the_project_directory() {
+    let repository = tempdir().expect("temporary repository");
+    let root = repository.path();
+    assert!(
+        Command::new("git")
+            .args(["init", "-q"])
+            .arg(root)
+            .status()
+            .unwrap()
+            .success()
+    );
+
+    let project = root.join("crate");
+    let sibling = root.join("crate-other");
+    fs::create_dir(&project).expect("project directory");
+    fs::create_dir(&sibling).expect("sibling directory");
+    let body = "fn main() {}\n";
+    fs::write(root.join("root.rs"), body).expect("root source");
+    fs::write(sibling.join("neighbor.rs"), body).expect("sibling source");
+    fs::write(project.join("tracked.rs"), body).expect("tracked source");
+    fs::write(project.join("untracked.rs"), body).expect("untracked source");
+    assert!(
+        Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(["add", "--", "root.rs", "crate-other/neighbor.rs", "crate/tracked.rs"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let result = Command::new(env!("CARGO_BIN_EXE_rs-infra-style"))
+        .current_dir(root)
+        .args([
+            "--project",
+            "crate",
+            "migrate-copyright",
+            "--template",
+            "spdx-file-year",
+            "--year",
+            "2026",
+        ])
+        .output()
+        .expect("run migration");
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    for path in ["tracked.rs", "untracked.rs"] {
+        let migrated = fs::read_to_string(project.join(path)).expect("migrated source");
+        assert!(migrated.contains("SPDX-License-Identifier: Apache-2.0"), "{migrated}");
+        assert!(migrated.ends_with(body), "{migrated}");
+    }
+    assert!(project.join(".infra/style/copyright.toml").is_file());
+    assert!(!root.join(".infra/style/copyright.toml").exists());
+    assert_eq!(fs::read_to_string(root.join("root.rs")).expect("root source"), body);
+    assert_eq!(
+        fs::read_to_string(sibling.join("neighbor.rs")).expect("sibling source"),
+        body
+    );
 }
 
 #[test]

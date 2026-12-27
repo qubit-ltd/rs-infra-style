@@ -79,16 +79,18 @@ Run `fix --headers` to opt into repairs as part of formatting.
 
 ## Migrating repository headers
 
-Use `migrate-copyright --template <name> --dry-run` from a Git repository root
-to see the planned file changes. Supply `--owner`, `--minimum-year`, or
+Use `migrate-copyright --template <name> --dry-run` to see the planned file
+changes. The command uses the current directory by default. Pass `--project`
+to select a directory within a Git worktree. Supply `--owner`, `--minimum-year`, or
 `--license` to override the current policy. Supply `--year` for reproducible
 rendering across calendar years. Without it, newly replaced headers use the
 current UTC year and already conforming headers keep their dates.
 
 Apply the migration by omitting `--dry-run`. The command discovers tracked and
-unignored Rust files throughout the repository, validates the entire batch,
-and rewrites the headers and `.infra/style/copyright.toml`. It moves an active
-legacy copyright override out of `analysis.toml` during the same operation.
+unignored Rust files under the selected directory, validates the entire batch,
+and rewrites the headers and the directory's `.infra/style/copyright.toml`.
+Selecting the Git repository root migrates the whole worktree. The command moves
+an active legacy copyright override out of `analysis.toml` during the same operation.
 Ambiguous old headers and unsafe paths stop the migration before it writes
 files. Use the separate license command to write the root `LICENSE`.
 

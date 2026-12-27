@@ -181,7 +181,7 @@ fn run(cli: Cli) -> Result<bool> {
             dry_run,
         } => {
             if cli.source_dir.is_some() || cli.test_dir.is_some() {
-                bail!("migrate-copyright always operates on the whole repository");
+                bail!("migrate-copyright uses --project and does not accept --source-dir or --test-dir");
             }
             let paths = (CopyrightMigration {
                 template,

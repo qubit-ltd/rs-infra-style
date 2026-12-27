@@ -27,7 +27,7 @@ use crate::analysis::internal::header_policy::current_year;
 use crate::copyright_operations::regular_file;
 use crate::copyright_operations::write_atomically;
 
-/// Parameters for an explicit repository-wide copyright migration.
+/// Parameters for an explicit copyright migration within a project directory.
 pub struct CopyrightMigration {
     /// Bundled Rust header template name.
     pub template: String,
@@ -46,12 +46,12 @@ impl CopyrightMigration {
     ///
     /// # Parameters
     ///
-    /// * `project` - Root of the Git repository to migrate.
+    /// * `project` - Directory to migrate within a Git worktree.
     /// * `dry_run` - Return the change list without writing files.
     ///
     /// # Returns
     ///
-    /// Returns the repository-relative paths that differ from the result.
+    /// Returns the project-relative paths that differ from the result.
     ///
     /// # Errors
     ///
@@ -59,7 +59,7 @@ impl CopyrightMigration {
     /// an unsafe path, or a failed write.
     pub fn apply(self, project: &Path, dry_run: bool) -> Result<Vec<String>> {
         let project = project.canonicalize()?;
-        let files = repository_sources(&project)?;
+        let files = project_sources(&project)?;
         let old_config = read_config(&project, CONFIG)?;
         let old_legacy = read_config(&project, LEGACY_CONFIG)?;
         let (mut config, previous_source) = CopyrightConfig::load(&project)?;
@@ -108,32 +108,33 @@ impl CopyrightMigration {
     }
 }
 
-/// Enumerates the Git index and unignored worktree Rust source files.
+/// Enumerates tracked and unignored Rust sources under the project directory.
 ///
 /// # Parameters
 ///
-/// * `project` - Canonical Git repository root.
+/// * `project` - Canonical project directory.
 ///
 /// # Errors
 ///
-/// Returns an error for a non-root path, a Git failure, or invalid paths.
-fn repository_sources(project: &Path) -> Result<BTreeSet<String>> {
-    let prefix = Command::new("git")
-        .arg("-C")
-        .arg(project)
-        .args(["rev-parse", "--show-prefix"])
-        .output()?;
-    if !prefix.status.success() || !prefix.stdout.iter().all(u8::is_ascii_whitespace) {
-        bail!("--project must point to the Git repository root: {}", project.display());
-    }
+/// Returns an error for a Git failure or an invalid source path.
+fn project_sources(project: &Path) -> Result<BTreeSet<String>> {
     let output = Command::new("git")
         .arg("-C")
         .arg(project)
-        .args(["ls-files", "--cached", "--others", "--exclude-standard", "-z"])
+        .args([
+            "ls-files",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "-z",
+            "--",
+            ".",
+        ])
         .output()?;
     if !output.status.success() {
         bail!(
-            "could not enumerate repository Rust files: {}",
+            "could not enumerate Rust files under {}: {}",
+            project.display(),
             String::from_utf8_lossy(&output.stderr)
         );
     }
@@ -163,7 +164,7 @@ fn repository_sources(project: &Path) -> Result<BTreeSet<String>> {
 ///
 /// # Parameters
 ///
-/// * `project` - Canonical repository root.
+/// * `project` - Canonical project directory.
 /// * `edits` - Relative paths, expected prior content, and replacement content.
 ///   The new configuration is installed before clearing the legacy override.
 ///
@@ -197,7 +198,7 @@ fn apply_edits(project: &Path, edits: &[(String, Option<String>, String)]) -> Re
 ///
 /// # Parameters
 ///
-/// * `project` - Canonical repository root.
+/// * `project` - Canonical project directory.
 /// * `relative` - Project-relative target.
 /// * `before` - Expected prior content, or absence for a new configuration.
 /// * `after` - Replacement text.
@@ -227,7 +228,7 @@ fn write_edit(project: &Path, relative: &str, before: Option<&str>, after: &str)
 ///
 /// # Parameters
 ///
-/// * `project` - Canonical repository root.
+/// * `project` - Canonical project directory.
 /// * `written` - Expected contents of the configuration created in this run.
 ///
 /// # Errors

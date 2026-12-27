@@ -92,7 +92,7 @@ pub(crate) fn cargo_fmt_command(
     config: &Path,
     toolchain: Option<&std::ffi::OsStr>,
 ) -> Result<Command> {
-    let package_names = workspace_package_names(project)?;
+    let package_names = formatter_package_names(project)?;
     let mut command = Command::new("cargo");
     if let Some(toolchain) = toolchain {
         let mut argument = std::ffi::OsString::from("+");
@@ -112,21 +112,21 @@ pub(crate) fn cargo_fmt_command(
     Ok(command)
 }
 
-/// Lists the workspace packages without including local path dependencies.
+/// Selects the packages to format for a Cargo project.
 ///
-/// Cargo fmt needs an explicit package selection for virtual workspace roots.
-/// Selecting each workspace package also avoids formatting read-only path
-/// dependencies as `cargo fmt --all` would.
+/// At the workspace root, select all workspace members. At a member, select
+/// only the package identified by its manifest path.
 ///
 /// # Parameters
 ///
 /// * `project` - Project root containing the Cargo manifest.
-fn workspace_package_names(project: &Path) -> Result<Vec<String>> {
+fn formatter_package_names(project: &Path) -> Result<Vec<String>> {
+    let project = project.canonicalize()?;
     let manifest = project.join("Cargo.toml");
     let output = Command::new("cargo")
         .args(["metadata", "--no-deps", "--format-version", "1", "--manifest-path"])
         .arg(&manifest)
-        .current_dir(project)
+        .current_dir(&project)
         .output()
         .with_context(|| format!("failed to run cargo metadata for {}", manifest.display()))?;
     if !output.status.success() {
@@ -142,14 +142,26 @@ fn workspace_package_names(project: &Path) -> Result<Vec<String>> {
         .get("packages")
         .and_then(serde_json::Value::as_array)
         .context("cargo metadata omitted its packages array")?;
+    let workspace_root = metadata
+        .get("workspace_root")
+        .and_then(serde_json::Value::as_str)
+        .context("cargo metadata omitted its workspace root")?;
+    let is_workspace_root = Path::new(workspace_root) == project;
     let names = packages
         .iter()
+        .filter(|package| {
+            is_workspace_root
+                || package
+                    .get("manifest_path")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|path| Path::new(path) == manifest)
+        })
         .filter_map(|package| package.get("name").and_then(serde_json::Value::as_str))
         .map(str::to_owned)
         .collect::<Vec<_>>();
     if names.is_empty() {
         bail!(
-            "cargo metadata returned no workspace packages for {}",
+            "cargo metadata returned no matching packages for {}",
             manifest.display()
         );
     }
