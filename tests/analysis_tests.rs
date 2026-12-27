@@ -535,6 +535,64 @@ fn test_optional_repository_readme_scope_is_separate_and_digest_bound() {
 }
 
 #[test]
+fn test_workspace_edition_uses_ancestor_and_explicit_manifests() {
+    let fixture = project();
+    let root = fixture.path();
+    assert!(
+        Command::new("git")
+            .args(["init", "-q"])
+            .arg(root)
+            .status()
+            .unwrap()
+            .success()
+    );
+
+    let member = root.join("group/member");
+    for path in [".infra/style/rustfmt.toml", ".infra/tools/defaults.toml"] {
+        let target = member.join(path);
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        fs::copy(root.join(path), target).unwrap();
+    }
+    put(&member, "src/lib.rs", "//! Library.\n");
+    let package = "[package]\nname=\"member\"\nversion=\"0.1.0\"\nedition.workspace=true\n";
+    let workspace = "[workspace]\nmembers=[\"group/member\"]\n[workspace.package]\nedition=\"2024\"\n";
+    let member_manifest = member.join("Cargo.toml");
+    let outer_manifest = root.join("Cargo.toml");
+    fs::write(&member_manifest, package).unwrap();
+    fs::write(&outer_manifest, workspace).unwrap();
+
+    let run = || analyze(&member, &["src/lib.rs".into()], None).unwrap();
+    let inherited = run();
+    assert_eq!(inherited.exit_code(), 0, "{:?}", inherited.blocked);
+    fs::write(&outer_manifest, format!("{workspace}\n# workspace context changed\n")).unwrap();
+    assert_ne!(run().input_digest, inherited.input_digest);
+
+    fs::write(root.join("group/Cargo.toml"), "[workspace]\nmembers=[\"member\"]\n").unwrap();
+    let blocked = run();
+    assert_eq!(blocked.exit_code(), 2);
+    assert!(
+        blocked
+            .blocked
+            .iter()
+            .any(|issue| issue.reason.contains("edition cannot be resolved"))
+    );
+
+    fs::write(&member_manifest, format!("{package}workspace=\"../..\"\n")).unwrap();
+    let explicit = run();
+    assert_eq!(explicit.exit_code(), 0, "{:?}", explicit.blocked);
+
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(root, root.join("group/workspace-link")).unwrap();
+        fs::write(&member_manifest, format!("{package}workspace=\"../workspace-link\"\n")).unwrap();
+        assert_eq!(run().exit_code(), 2);
+    }
+
+    fs::write(&member_manifest, format!("{package}workspace=\"../../..\"\n")).unwrap();
+    assert_eq!(run().exit_code(), 2);
+}
+
+#[test]
 fn test_unresolved_workspace_edition_is_not_guessed() {
     let root = project();
     put(root.path(), "src/lib.rs", "//! Library.\n");

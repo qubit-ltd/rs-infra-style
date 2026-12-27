@@ -14,6 +14,8 @@ schema_version 为 1。字段包括 `analyzer_version`、`standards_digest`、
 `blocked`、`excluded`、`context_files`。摘要使用 SHA-256；规范摘要兼容审查流水线
 对完整规范文件摘要映射的排序 JSON 编码，其中包括文件头和许可证模板。所有
 读取的 Rust、Cargo 清单、项目 style 配置及工具链 defaults 纳入输入摘要。
+从成员目录分析时，工作区 edition 可从同一 Git 工作树内的 Cargo 清单继承。
+项目目录以外用于解析 edition 的清单参与输入摘要，`context_files` 继续使用项目相对路径。
 调度器应额外绑定二进制摘要，防止开发期间同一包版本的不同构建复用结果。
 
 诊断包含规则 ID、稳定 `check_id`、`severity`（`error` 或 `info`）、路径、行列、

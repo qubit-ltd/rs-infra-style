@@ -9,7 +9,10 @@
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
+use std::fs;
+use std::io::ErrorKind;
 use std::io::Write;
+use std::path::Component;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
@@ -373,14 +376,71 @@ pub(crate) fn source_role(project: &Path, path: &str) -> (bool, bool) {
     )
 }
 
-/// Resolves the package edition including inherited workspace metadata for
-/// rustfmt.
+/// Finds the trusted directory boundary for Cargo workspace manifests.
+///
+/// Repository members can inherit from their Git worktree. Standalone projects
+/// can only consult workspace manifests inside the selected directory.
 ///
 /// # Parameters
 ///
-/// Arguments provide the source, project context or analysis state described by
-/// this operation.
-pub(crate) fn package_edition(project: &Path, path: &str) -> Option<String> {
+/// * `project` - Canonical project directory.
+pub(crate) fn cargo_workspace_boundary(project: &Path) -> PathBuf {
+    let root = Command::new("git")
+        .arg("-C")
+        .arg(project)
+        .args(["rev-parse", "--show-toplevel"])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .and_then(|output| String::from_utf8(output.stdout).ok())
+        .and_then(|root| Path::new(root.trim_end_matches(['\r', '\n'])).canonicalize().ok())
+        .filter(|root| project.starts_with(root));
+    root.unwrap_or_else(|| project.to_path_buf())
+}
+
+/// Resolves an explicit workspace directory without crossing the trust boundary
+/// or traversing symlinks.
+///
+/// # Parameters
+///
+/// * `boundary` - Canonical limit for workspace metadata discovery.
+/// * `candidate` - Workspace directory as specified by the package manifest.
+fn explicit_workspace_directory(boundary: &Path, candidate: &Path) -> Option<PathBuf> {
+    let mut directory = boundary.to_path_buf();
+    for component in candidate.strip_prefix(boundary).ok()?.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir if directory != boundary => {
+                directory.pop();
+            }
+            Component::Normal(part) => {
+                directory.push(part);
+                if !fs::symlink_metadata(&directory).ok()?.is_dir() {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+    }
+    Some(directory)
+}
+
+/// Resolves the package edition including inherited workspace metadata for
+/// rustfmt. Stops at the nearest workspace even if its edition is unavailable.
+///
+/// # Parameters
+///
+/// * `project` - Canonical project directory for source discovery.
+/// * `path` - Project-relative Rust source.
+/// * `boundary` - Canonical limit for workspace metadata discovery.
+/// * `context` - Workspace-relative paths and digests of manifests read for
+///   edition inheritance.
+pub(crate) fn package_edition(
+    project: &Path,
+    path: &str,
+    boundary: &Path,
+    context: &mut BTreeSet<(String, String)>,
+) -> Option<String> {
     let root = package_root(project, path);
     let manifest = safe_text(project, root.join("Cargo.toml"))
         .ok()
@@ -391,26 +451,49 @@ pub(crate) fn package_edition(project: &Path, path: &str) -> Option<String> {
     match package.get("edition") {
         Some(toml::Value::String(edition)) => Some(edition.clone()),
         Some(toml::Value::Table(table)) if table.get("workspace").and_then(toml::Value::as_bool) == Some(true) => {
-            for directory in root.ancestors().take_while(|directory| directory.starts_with(project)) {
-                if let Some(edition) = safe_text(project, directory.join("Cargo.toml"))
-                    .ok()
-                    .and_then(|text| toml::from_str::<toml::Value>(&text).ok())
-                    .and_then(|value| {
-                        value
-                            .get("workspace")
-                            .and_then(|value| value.get("package"))
-                            .and_then(|value| value.get("edition"))
-                            .and_then(toml::Value::as_str)
-                            .map(str::to_owned)
-                    })
-                {
-                    return Some(edition);
+            let explicit = match package.get("workspace") {
+                Some(toml::Value::String(directory)) => {
+                    Some(explicit_workspace_directory(boundary, &root.join(directory))?)
                 }
-            }
-            None
+                Some(_) => return None,
+                None => None,
+            };
+            let start = explicit.as_deref().unwrap_or(&root);
+            inherited_edition(boundary, start, explicit.is_some(), context)
         }
         _ => Some("2015".into()),
     }
+}
+
+/// Reads the first applicable workspace manifest and records its exact bytes.
+///
+/// # Parameters
+///
+/// * `boundary` - Canonical limit for workspace metadata discovery.
+/// * `start` - First directory to inspect.
+/// * `explicit` - Restrict inspection to the specified directory.
+/// * `context` - Workspace-relative paths and digests of manifests read.
+fn inherited_edition(
+    boundary: &Path,
+    start: &Path,
+    explicit: bool,
+    context: &mut BTreeSet<(String, String)>,
+) -> Option<String> {
+    let ancestors = start.ancestors().take(if explicit { 1 } else { usize::MAX });
+    for directory in ancestors.take_while(|directory| directory.starts_with(boundary)) {
+        let manifest = directory.join("Cargo.toml");
+        if fs::symlink_metadata(&manifest).is_err_and(|error| error.kind() == ErrorKind::NotFound) {
+            continue;
+        }
+        let relative = manifest.strip_prefix(boundary).ok()?.to_str()?.replace('\\', "/");
+        let bytes = crate::analysis::read_safe(boundary, &relative).ok()?;
+        let parsed: toml::Value = toml::from_str(std::str::from_utf8(&bytes).ok()?).ok()?;
+        context.insert((relative, crate::analysis::digest(&bytes)));
+        if let Some(workspace) = parsed.get("workspace") {
+            return workspace.get("package")?.get("edition")?.as_str().map(str::to_owned);
+        }
+    }
+    None
 }
 
 /// Finds conventional external module files without assuming one exists.
@@ -523,8 +606,10 @@ pub(crate) fn inspect(
     roles: &BTreeMap<String, (bool, bool)>,
     report: &mut AnalysisReport,
     policy: (&crate::style_exceptions::ExceptionConfig, bool),
-) {
+) -> BTreeSet<(String, String)> {
     let (exceptions, check_formatting) = policy;
+    let boundary = cargo_workspace_boundary(project);
+    let mut workspace_manifests = BTreeSet::new();
     let mut declarations = Vec::new();
     let mut graph = BTreeMap::new();
     for (path, ast) in parsed {
@@ -772,16 +857,18 @@ pub(crate) fn inspect(
                 report.diagnostics.push(finding(path,"TEST-002","test-reachability",1,"Test source is not reachable through the statically resolved Cargo/module graph",format!("No statically resolved target/mod path reaches {path}; conditional or macro module declarations require review"),"info"));
             }
         }
+        let edition = package_edition(project, path, &boundary, &mut workspace_manifests);
         check_formatter(
             project,
             path,
             source,
             ast,
             report,
-            exceptions.allows("explicit-imports", path),
-            check_formatting,
+            (exceptions.allows("explicit-imports", path), check_formatting),
+            edition.as_deref(),
         );
     }
+    workspace_manifests
 }
 
 /// Compares import order with read-only output from the configured installed
@@ -797,9 +884,10 @@ fn check_formatter(
     source: &str,
     ast: &syn::File,
     report: &mut AnalysisReport,
-    imports_exempt: bool,
-    check_formatting: bool,
+    policy: (bool, bool),
+    edition: Option<&str>,
 ) {
+    let (imports_exempt, check_formatting) = policy;
     let config = project.join(".infra/style/rustfmt.toml");
     if let Err(error) = crate::analysis::read_safe(project, ".infra/style/rustfmt.toml") {
         report.blocked.push(AnalysisIssue {
@@ -847,7 +935,7 @@ fn check_formatter(
         });
         return;
     }
-    let Some(edition) = package_edition(project, path) else {
+    let Some(edition) = edition else {
         report.blocked.push(AnalysisIssue {
             path: path.into(),
             reason: "workspace-inherited package edition cannot be resolved without guessing".into(),
@@ -865,7 +953,7 @@ fn check_formatter(
                 "--config",
                 "skip_children=true",
                 "--edition",
-                &edition,
+                edition,
                 "--config-path",
             ])
             .arg(config)

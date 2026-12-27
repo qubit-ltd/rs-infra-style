@@ -518,6 +518,7 @@ pub(crate) fn analyze_scoped(
             }
         }
     }
+    let mut workspace_manifests = BTreeSet::new();
     if report.standards_digest == report.supported_standards_digest
         && !report.blocked.iter().any(|issue| issue.path.is_empty())
         && let Some(header_policy) = &header_policy
@@ -536,7 +537,7 @@ pub(crate) fn analyze_scoped(
                 ));
             }
         }
-        analysis_project::inspect(
+        workspace_manifests = analysis_project::inspect(
             &project,
             &requested,
             &sources,
@@ -578,6 +579,7 @@ pub(crate) fn analyze_scoped(
         &report.standards_digest,
         &report.files,
         &report.context_files,
+        workspace_manifests,
         std::env::var("RS_INFRA_STYLE_TOOLCHAIN").ok(),
         std::env::var("STYLE_ENFORCE_SOURCE_TEST_PAIRS").ok(),
         source_dir,

@@ -7,6 +7,7 @@
 // =============================================================================
 //! Compatibility diagnostics and formatter aggregation for the unified gate.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use anyhow::Result;
@@ -244,9 +245,11 @@ pub(crate) fn format_sources(project: &Path, source_dir: Option<&Path>, test_dir
     let project = project.canonicalize()?;
     let config = style_formatter::project_rustfmt_config(&project)?;
     let toolchain = style_formatter::project_toolchain(&project)?;
+    let boundary = crate::analysis_project::cargo_workspace_boundary(&project);
+    let mut workspace_manifests = BTreeSet::new();
     for path in crate::check_discovery::discover(&project, source_dir, test_dir)? {
         crate::analysis::validate_no_symlink(&project, &path)?;
-        let edition = crate::analysis_project::package_edition(&project, &path)
+        let edition = crate::analysis_project::package_edition(&project, &path, &boundary, &mut workspace_manifests)
             .ok_or_else(|| anyhow::anyhow!("cannot resolve Rust edition for {path}"))?;
         let mut command = std::process::Command::new("rustup");
         command
