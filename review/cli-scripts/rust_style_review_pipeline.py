@@ -634,10 +634,11 @@ def _worker(session, worker, runtime, lock, model, env, mode):
             continue
         previous_findings = _combine_findings(worker['findings'].get(path, []),
                                               mechanical.repair_findings(report, path))
-        before = fingerprint(tree, (_project_paths(tree) if _selection(session) else
-                             style_changes(tree) | set(_files(tree, [tree])))
-                             | set(worker['pending']) | set(worker['done']))
-        relevant = fingerprint(tree, set(before) | set(worker['inputs'].get(path, {})))
+        before_paths = (_project_paths(tree) if _selection(session) else
+                        style_changes(tree) | set(_files(tree, [tree])))
+        before_paths.update(worker['pending'], worker['done'])
+        relevant = fingerprint(tree, before_paths | set(worker['inputs'].get(path, {})))
+        before = {relative: record for relative, record in relevant.items() if relative in before_paths}
         contract, needs_revalidation = revalidation_contract(tree, path, worker, report)
         org_findings = [item for item in previous_findings if item.get('id') == 'ORG-001']
         org_state = worker.get('org_repairs', {}).get(path, {})
