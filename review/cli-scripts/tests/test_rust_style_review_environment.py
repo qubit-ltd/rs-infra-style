@@ -60,6 +60,70 @@ class EnvironmentTests(unittest.TestCase):
         self.assertFalse((snapshot / b.name).exists())
         self.assertTrue((b / b.name).is_symlink())
 
+    def test_tracked_claude_skills_alias_is_omitted_on_snapshot_and_resume(self):
+        self.crate(self.tree, '[dependencies]\nb={path="../b"}\n')
+        b = self.repo.parent / 'b'
+        skills = b / '.agents/skills'
+        skills.mkdir(parents=True)
+        (skills / 'README.md').write_text('skills')
+        alias = b / '.claude/skills'
+        alias.parent.mkdir()
+        alias.symlink_to('../.agents/skills', target_is_directory=True)
+        self.git_crate(b)
+        report = self.prepare()
+        snapshot = self.tree.parent / 'b'
+        self.assertFalse((snapshot / '.claude/skills').is_symlink())
+        self.assertFalse((snapshot / '.claude/skills').exists())
+        self.assertEqual((snapshot / '.agents/skills/README.md').read_text(), 'skills')
+        self.assertEqual(self.prepare(), report)
+        self.assertTrue(alias.is_symlink())
+
+    def test_claude_skills_alias_cannot_point_outside_repository(self):
+        self.crate(self.tree, '[dependencies]\nb={path="../b"}\n')
+        b = self.repo.parent / 'b'
+        self.crate(b)
+        (b / '.claude').mkdir()
+        (b / '.claude/skills').symlink_to(self.repo, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, '符号链接'):
+            self.prepare()
+
+    def test_internal_file_link_is_materialized_from_visible_snapshot_input(self):
+        self.crate(self.tree, '[dependencies]\nb={path="../b"}\n')
+        b = self.repo.parent / 'b'
+        (b / 'crates/b').mkdir(parents=True)
+        (b / 'LICENSE').write_text('license')
+        (b / 'crates/b/LICENSE').symlink_to('../../LICENSE')
+        self.git_crate(b)
+        report = self.prepare()
+        copied = self.tree.parent / 'b/crates/b/LICENSE'
+        self.assertFalse(copied.is_symlink())
+        self.assertEqual(copied.read_text(), 'license')
+        self.assertEqual(self.prepare(), report)
+        copied.write_text('edited')
+        self.assertEqual((b / 'LICENSE').read_text(), 'license')
+
+    def test_file_link_to_ignored_input_is_rejected(self):
+        self.crate(self.tree, '[dependencies]\nb={path="../b"}\n')
+        b = self.repo.parent / 'b'
+        self.git_crate(b)
+        (b / '.gitignore').write_text('private\n')
+        (b / 'private').write_text('ignored')
+        (b / 'LICENSE').symlink_to('private')
+        with self.assertRaisesRegex(ValueError, '符号链接'):
+            self.prepare()
+
+    def test_snapshot_source_rejects_external_broken_and_source_links(self):
+        module = importlib.import_module('rust_style_review_environment')
+        for name, target in [('LICENSE', '../app/lib.rs'), ('NOTICE', 'missing'),
+                             ('alias.rs', 'lib.rs'), ('Cargo.lock', 'lib.rs')]:
+            with self.subTest(name=name):
+                b = self.repo.parent / name
+                self.crate(self.repo)
+                self.crate(b)
+                (b / name).symlink_to(target)
+                with self.assertRaisesRegex(ValueError, '符号链接'):
+                    module._snapshot_inputs(b)
+
     def test_tracked_or_external_links_remain_rejected(self):
         module = importlib.import_module('rust_style_review_environment')
         b = self.repo.parent / 'b'

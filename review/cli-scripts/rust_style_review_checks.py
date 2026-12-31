@@ -818,7 +818,7 @@ def finalize_style(tree, runtime, paths, *, run_codex, model=None, env=None,
 
     def repair(stage, record, number, before):
         log = logs / f'{stage}-repair-{number:02d}.log'
-        command = ['codex', 'exec', '--ephemeral', '-C', str(tree),
+        command = ['codex', 'exec', '--ephemeral', '--sandbox', 'workspace-write', '-C', str(tree),
                    '--output-last-message', str(log.with_suffix('.md'))]
         if model:
             command.extend(['--model', model])
@@ -826,7 +826,8 @@ def finalize_style(tree, runtime, paths, *, run_codex, model=None, env=None,
         prompt = (f'集成树 {tree} 的 {stage} 检查失败。请完整阅读日志 {record["log"]}，'
                   '分析并修复导致检查失败的根因，包括类型冲突、Clippy 诊断及合并引入的问题。'
                   'align-ci.sh 必须整体成功，不能把风格整理后的 Clippy 失败降为提示或跳过。'
-                  '保持行为与公共 API，不得规避诊断、禁用检查或修改 Git HEAD/index。')
+                  '保持行为与公共 API，不得规避诊断、禁用检查或修改 Git HEAD/index。'
+                  '修复范围仅限当前集成树。外部依赖和依赖快照仅供读取，若必须修改它们，请报告阻塞。')
         if stage == 'alignment':
             prompt += ('DOC-001 问题按日志中对应文件的完整建议文件头修正，保留其他源码。'
                        '保留建议中的合法年份，按诊断说明填充剩余年份占位符。'
@@ -857,20 +858,18 @@ def finalize_style(tree, runtime, paths, *, run_codex, model=None, env=None,
                        '子命令临时 export 或环境前缀不会传回调度器，不能据此宣称验收通过。'
                        '缺少真实原生 SDK、准备清单或运行库时如实报告环境阻塞；'
                        '不得伪造清单，或使用 libc、空文件、假库和禁用 feature 等方式绕过原生构建。'
-                       '允许修改当前项目及下面列出的本地依赖隔离快照中的 Rust 源码、与实际改动 Rust 源码配套的同名 .stderr 诊断快照，以及解决本次失败必需的已有 Cargo.toml 依赖表、随源码移动需要修正的 lib/bin/test/bench/example 入口 path、为 tests/benches/examples 中实际文件补充的 test/bench/example 目标登记，以及 Cargo.lock。'
+                       '允许修改当前项目中的 Rust 源码、与实际改动 Rust 源码配套的同名 .stderr 诊断快照，以及解决本次失败必需的已有 Cargo.toml 依赖表、随源码移动需要修正的 lib/bin/test/bench/example 入口 path、为 tests/benches/examples 中实际文件补充的 test/bench/example 目标登记，以及 Cargo.lock。'
                        '优先修复真实依赖冲突，不得用绕过预算、反序列化或其他运行逻辑代替依赖一致性修复。'
                        '既有构建目标的名称和执行选项必须保留；不得删除目标或禁用测试，新测试不得设置 harness=false；入口 path 必须指向项目内存在的普通 Rust 文件。不得改包名、包版本、edition、feature 定义、workspace 成员或其他配置，'
                        '本地路径依赖和基础设施配置依赖由调度器统一准备；不得改成机器绝对路径，不得手动 clone、建立或删除 .git、建立指向原仓库的链接。'
-                       '如新增路径引入尚未列出的依赖，返回当前改动及诊断，由调度器准备并自动扩展下一轮修复范围，无须再次请求授权。'
-                       '不做无关依赖升级，不得直接修改原依赖仓库或修复基线，不安装工具链。'
-                       '依赖修复会在检查通过后由调度器三方合回对应原仓库，须保留行为和公共 API。')
+                       '如新增路径引入尚未列出的依赖，返回当前改动及诊断，由调度器准备下一轮构建输入。'
+                       '不做无关依赖升级，不安装工具链。')
         else:
             prompt += ('不得直接删除文件。只允许修改或新增当前项目普通 Rust 源文件及与其实际改动配套的同名 .stderr 诊断快照；保留预期错误契约。不得修改 Cargo.toml/Cargo.lock 或其他非 Rust 文件。'
                        '不要运行 Cargo、Clippy、fuzz、alignment 或安装工具链，调度器会复验纯语法。')
         if stage == 'alignment' and dependency_repairs is not None:
-            prompt += '可修复依赖快照列表：' + json.dumps(
-                [{'tree': name, 'original': item['source']}
-                 for name, item in dependency_repairs.records.items()], ensure_ascii=False)
+            prompt += '供构建使用的只读依赖快照：' + json.dumps(
+                sorted(dependency_repairs.records), ensure_ascii=False)
         before_local = dependency_repairs.capture() if dependency_repairs is not None else None
         print(f'  {stage} 启动修复 agent；检查日志：{record["log"]}；会话日志：{log}', flush=True)
         try:

@@ -743,7 +743,7 @@ class FinalChecksTests(unittest.TestCase):
         self.assertTrue(report['ok'], report)
         self.assertEqual(len(calls), 2)
 
-    def test_alignment_agent_can_fix_dependency_and_progress_is_recorded(self):
+    def test_alignment_rejects_agent_edits_to_read_only_dependency_snapshot(self):
         import sys
         sys.path.insert(0, str(SCRIPT.parent))
         from rust_style_review_environment import DependencyRepairs
@@ -755,7 +755,7 @@ class FinalChecksTests(unittest.TestCase):
         manifest = self.tree / 'Cargo.toml'
         manifest.write_text(manifest.read_text() + '[dependencies]\ndep={path="../dependency"}\n')
         self.script('grep -q repaired ../dependency/lib.rs || { echo "error: broken dependency"; exit 1; }')
-        manager = DependencyRepairs(repo, self.tree, self.tree.parent)
+        manager = DependencyRepairs(repo, self.tree, self.tree.parent, read_only=True)
         manager.prepare()
         def repair(command, log, prompt, env):
             self.assertIn(str(self.tree.parent / 'dependency'), prompt)
@@ -763,8 +763,8 @@ class FinalChecksTests(unittest.TestCase):
             return subprocess.CompletedProcess(command, 0)
         report = self.checks.finalize_style(self.tree, self.runtime, ['src/lib.rs'], run_codex=repair,
                     dependency_repairs=manager, prepare_environment=manager.prepare)
-        self.assertTrue(report['ok'], report)
-        self.assertEqual(report['local_dependency_repairs'][0]['paths'], ['lib.rs'])
+        self.assertFalse(report['ok'], report)
+        self.assertTrue(any(item['kind'] == 'dependency-scope' for item in report['unresolved']))
         self.assertEqual((dependency / 'lib.rs').read_text(), 'pub fn broken() {}\n')
 
     def test_real_parser_accepts_missing_dependencies_without_cargo(self):

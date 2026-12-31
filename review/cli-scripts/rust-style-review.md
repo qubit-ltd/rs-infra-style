@@ -17,7 +17,7 @@ rust-style-review.sh --resume /tmp/rust-review.n856rux3
 rust-style-review.sh --resume /tmp/rust-review.n856rux3 --skip-alignment
 ```
 
-路径可以指向仓库、子目录或单个 Rust 文件。修正模式一律在隔离 worktree 内进行；兼容接受 `--worktree`。`--mode review` 只审阅，不执行 alignment、修复或回写。恢复沿用原运行模式，不能将只读运行切换为修正运行。
+路径可以指向仓库、子目录或单个 Rust 文件。修正模式一律在隔离 worktree 内进行；兼容接受 `--worktree`。`--review` 等同于 `--mode review`，只审阅当前选择的文件，不准备相邻仓库的依赖快照，也不执行 alignment、修复或回写。恢复沿用原运行模式，不能将只读运行切换为修正运行。
 
 默认继承当前进程的代理环境。显式指定 `--proxy` 时读取 `~/.cursor/cli-proxy.json` 中启用的代理，指定 `--no-proxy` 时清除审查子进程的 HTTP、HTTPS 和 ALL 代理环境变量。Codex 工作区路由发现超时使用已有的 30 秒等待和重试上限，重试耗尽时会在日志和任务状态中标明超时原因。
 
@@ -76,7 +76,7 @@ session 的 `integration_analysis` 与原 agent 报告分别保存。
 
 每条机械 `error` 都附带命中位置附近的源码及上次同规则的审查结论。agent 必须在对应 `rules.evidence` 中逐条保留 `[check_id@path:line:column]` 标识并说明处理结果；不能用同规则下其他函数合规代替回应。遗漏标识会进入只读报告校正。当前仍有机械错误时不复用旧 PASS 缓存；agent 的误报解释仅保留为争议，须提供具体规则依据并保留未解决项，不会直接撤销扫描诊断。重复状态仍沿用原有调用预算停止，阻塞提示明确说明机械与语义结论的分歧，不能靠增加重试次数绕过验收。
 
-机械错误清零后执行现有 alignment 和语法检查，alignment 后再次扫描；新错误返回修复循环，最终稳定且验证成功才安全回写。`--skip-alignment` 仍显式跳过 alignment，保留机械检查、语法验收与安全回写。没有“集成后上下文变化，只读复核”阶段。
+机械错误清零后执行现有 alignment 和语法检查，alignment 后再次扫描；新错误返回修复循环，最终稳定且验证成功才安全回写。`--skip-alignment` 仍显式跳过 alignment，同时跳过依赖快照准备，保留机械检查、语法验收与安全回写。没有“集成后上下文变化，只读复核”阶段。
 
 分析器可单独运行：
 
@@ -93,7 +93,7 @@ rs-infra-style analyze --project /path/to/repo \
 
 1. 从原仓库 HEAD 创建隔离 worker 和初始集成 worktree，并复制原工作树的当前修改。原仓库可以含暂存、未暂存和未跟踪内容。worker 按文件检查完整风格规则，修改直接相关的 Rust 源码及与实际改动源码同名的 UI 诊断 `.stderr` 快照，返回逐规则结果和精确改动清单。快照须保留预期错误契约，并与源码一起核验、集成和回写；快照自身不作为 Rust 任务入队。单文件任务不运行 rustfmt、cargo fmt 等自动格式化命令，避免格式化 lib.rs、mod.rs 或测试入口时递归改写无关模块；全项目自动格式化留给集成后的 alignment，该调度输入覆盖技能默认流程中的局部格式复查。拆分、关联改动及新增文件通过后续统一机械扫描判断是否需要新任务，不自动追加语义审查。
 2. 所有 worker 完成后，将 Rust 改动三方合并到同一集成 worktree。必要时调用 agent 解决冲突。若不同 worker 形成 `foo.rs` 与 `foo/mod.rs` 双入口，额外修复范围仅包含所有 worker 已核准路径中的同名入口、父入口，以及冲突模块实际声明的子模块双入口；不开放无关源码。关联入口三方版本保存在 `module-context/`，实际修改须逐项说明理由；存在未解决项或检测到并发修改时，保留整组现场，不应用半套模块迁移。实际越界修改与附带诊断分开验收：范围内已解决的冲突可以接收，范围外的上下文问题保存到 `context_findings`，交给后续完整 alignment 检查与修复。真正无法安全解决的冲突保留现场，停止后续阶段。
-3. 在集成 worktree 执行一次全项目 `.infra/bin/align-ci.sh`。任何阶段失败，包括严格 Clippy、类型冲突或合并引入的问题，均调用 agent 分析并修复。该阶段允许 agent 连续运行 alignment 和必要的 Cargo 诊断，解决后续暴露的问题；调度器仍独立复验整个脚本。除 Rust 源码外，允许最小调整导致失败的既有 `Cargo.toml` 依赖表、因源码移动而需要调整的 lib/bin/test/bench/example 入口 `path`、为现存 tests/benches/examples 源文件补充的目标登记，以及 `Cargo.lock`，不做无关升级，不改包名、包版本、edition、feature 定义或 workspace 成员。允许在列出的本地依赖隔离快照内做必要修复，禁止 agent 直接修改原依赖仓库。入口路径必须指向项目内存在的普通 Rust 文件；既有显式目标按名称核对，允许重排声明，但不允许删除目标、修改目标名称或执行选项、禁用测试。新增 test/bench/example 登记须使用唯一名称，并指向该 crate 的 tests/benches/examples 目录内存在的普通 Rust 文件；不得借新增测试关闭 harness。基准可使用正常的 `harness=false` 登记。不得通过删去预算核验等运行逻辑绕过依赖冲突。必须整个脚本成功，不能把附加阶段失败降为提示。
+3. 在集成 worktree 执行一次全项目 `.infra/bin/align-ci.sh`。任何阶段失败，包括严格 Clippy、类型冲突或合并引入的问题，均调用 agent 分析并修复。该阶段允许 agent 连续运行 alignment 和必要的 Cargo 诊断，解决后续暴露的问题；调度器仍独立复验整个脚本。除 Rust 源码外，允许最小调整导致失败的既有 `Cargo.toml` 依赖表、因源码移动而需要调整的 lib/bin/test/bench/example 入口 `path`、为现存 tests/benches/examples 源文件补充的目标登记，以及 `Cargo.lock`，不做无关升级，不改包名、包版本、edition、feature 定义或 workspace 成员。修复范围限于当前项目。入口路径必须指向项目内存在的普通 Rust 文件；既有显式目标按名称核对，允许重排声明，但不允许删除目标、修改目标名称或执行选项、禁用测试。新增 test/bench/example 登记须使用唯一名称，并指向该 crate 的 tests/benches/examples 目录内存在的普通 Rust 文件；不得借新增测试关闭 harness。基准可使用正常的 `harness=false` 登记。不得通过删去预算核验等运行逻辑绕过依赖冲突。必须整个脚本成功，不能把附加阶段失败降为提示。
 4. alignment 成功后，对最终改动的 Rust 文件执行编译器纯语法解析：`rustc +<已安装的 nightly> -Zunpretty=ast-tree --edition <所属 package edition> <文件>`。该方式不解析依赖、不进行类型检查或链接。语法错误交给 agent 有限修复后复查；不自动安装工具链，也不设置 `RUSTC_BOOTSTRAP`。工具缺失会记录为未完成，不能冒充检查通过。
 5. 将最终 Rust 改动及通过完整 alignment 的必要依赖修正三方合并到原工作树的当前内容。允许原 HEAD 已前进，允许暂存、未暂存及未跟踪变更；以保留原工作树变更目的为原则调用 agent 解决冲突。合并后内容在隔离现场再次通过纯语法检查才应用，不重复执行 alignment。原 HEAD 和暂存内容及标志不变，合入内容作为工作树修改供用户审阅。回写期间若目标再次变化，保留冲突证据，不强行覆盖。
 
@@ -109,17 +109,17 @@ fix 模式下，agent 返回的 `FAIL` 或 `unresolved` 会记录为 `findings`�
 
 编译器纯语法检查不代表依赖、类型、测试或 CI 已通过。alignment 脚本自身定义的工作仍会执行；审查调度器不额外添加构建矩阵。
 
-alignment 前会从原仓库当前位置统一发现 Cargo 显式本地路径依赖和 `.infra/ci/local-path-dependencies.tsv` 中的依赖，在运行目录建立独立源码快照，保留同级目录及嵌套 crate 的相对关系，并递归处理传递依赖、workspace、target 和 patch 声明。依赖或 fixture 回指当前项目（包括内部子 crate）时，使用运行目录内的受管理映射指向同一棵集成树，不复制第二份项目。该映射仅指向隔离树，resume 更换集成树时会更新；不会覆盖非脚本创建的目录或链接。依赖之间的回环通过已访问集合去重，不将正常回指判定为准备失败。Git 仓库快照包含当前已跟踪及未忽略的未跟踪文件、已有锁文件，排除原 Git 元数据和构建缓存。对原本为 Git 仓库的依赖，脚本使用本地对象建立独立 Git 信息和受保护的 HEAD/暂存基线，使基础设施的依赖准备脚本识别其已存在，不再重复 clone；不创建提交。源码不链接到原仓库，所以 Cargo 格式化不会写入原依赖仓库。快照首次建立后不会自动跟随原依赖仓库后续修改；alignment agent 可以修复其中的源码及必要依赖配置，resume 复用这些修复。快照摘要纳入检查缓存，agent 新增本地路径后在下次 alignment 前补齐。此过程只准备文件环境，不增加依赖解析或构建基线检查。
+修正模式会遍历项目内的 Cargo.toml，包括独立的嵌套 workspace。alignment 前会从原仓库当前位置统一发现 Cargo 显式本地路径依赖和 `.infra/ci/local-path-dependencies.tsv` 中的依赖，在运行目录建立独立源码快照，保留同级目录及嵌套 crate 的相对关系，并递归处理传递依赖、workspace、target 和 patch 声明。依赖或 fixture 回指当前项目（包括内部子 crate）时，使用运行目录内的受管理映射指向同一棵集成树，不复制第二份项目。该映射仅指向隔离树，resume 更换集成树时会更新；不会覆盖非脚本创建的目录或链接。依赖之间的回环通过已访问集合去重，不将正常回指判定为准备失败。Git 仓库快照包含当前已跟踪及未忽略的未跟踪文件、已有锁文件，排除原 Git 元数据和构建缓存。对原本为 Git 仓库的依赖，脚本使用本地对象建立独立 Git 信息和受保护的 HEAD/暂存基线，使基础设施的依赖准备脚本识别其已存在，不再重复 clone；不创建提交。源码不链接到原仓库，所以 Cargo 格式化不会写入原依赖仓库。快照首次建立后不会自动跟随原依赖仓库后续修改。快照摘要纳入检查缓存，agent 新增本地路径后在下次 alignment 前补齐。此过程只准备文件环境，不增加依赖解析或构建基线检查。
 
-依赖自身使用 `../../rust-common/rs-validator` 这类指向同级仓库、但带有冗余祖先目录的路径时，脚本在运行目录的 `dependency-layout/` 中镜像原目录层次，保持 Cargo 与基础设施配置原文。已有受管理快照会携带修复和 Git 信息迁入镜像位置，原平面入口仅链接到这份私有快照；修复基线沿用迁移前的记录。`.dependency-layout.json` 记录启用状态，resume 继续复用；项目回指仍只指向当前隔离集成树。非脚本管理的目录或被篡改的映射不会被覆盖。
+依赖自身使用 `../../rust-common/rs-validator` 这类指向同级仓库、但带有冗余祖先目录的路径时，脚本在运行目录的 `dependency-layout/` 中镜像原目录层次，保持 Cargo 与基础设施配置原文。已有受管理快照会携带文件和 Git 信息迁入镜像位置，原平面入口仅链接到这份私有快照。文件基线沿用迁移前的记录。`.dependency-layout.json` 记录启用状态，resume 继续复用；项目回指仍只指向当前隔离集成树。非脚本管理的目录或被篡改的映射不会被覆盖。
 
 主项目的集成 worktree 自身使用祖先相对路径时，同样需要保留目录层次。脚本通过 `git worktree move` 将集成树迁入 `integration-layout/<集成树名称>/` 下的原路径镜像，并在旧路径保留受管理的入口；已有源码修改、未跟踪文件、HEAD 和暂存内容随原 worktree 保留，不重新创建审查成果。各轮集成使用独立镜像，依赖入口指向同一份受管理快照，依赖回指更新到当前集成树。`.integration-layout-*.json` 在迁移前落盘；resume 核对仓库归属和 HEAD 后，可恢复迁移后尚未建立的旧路径入口。未登记或被篡改的符号链接仍会被拒绝。
 
-本地依赖修复在开始前保存独立文件基线，记录当时可见的源码及配置，包括原仓库已有的未提交变更；不以原 HEAD 替代这份基线，不创建合成提交。依赖源码改动计入 agent 修复进展，接受与项目相同的 Rust/Cargo 范围约束，包名、版本、feature 和构建目标身份继续受保护。基线及累计改动独立落盘，即使 agent 修改后、报告保存前中断，resume 仍能识别修复。已有旧任务在首次启用依赖修复时，以当时保留的快照建立该基线。
+本地依赖快照仅作为构建输入。调度器保存文件基线，校验快照文件和 Git HEAD、暂存状态。若检查或 agent 改动了快照，调度器停止验收并保留现场。恢复旧任务时也使用已有基线检查快照。最终只向当前项目回写。
 
-完整 alignment 成功后，依赖修复文件也要通过编译器纯语法检查，再逐仓库三方合回各自原工作树。三方内容为修复前文件基线、原依赖仓库当前内容、修复后的隔离快照；允许原仓库 HEAD 前进和未提交修改。冲突交给 agent，优先保留原仓库变更目的；回写前再次纯语法验收，保留原 HEAD 和暂存内容/标志。依赖回写有未解决冲突时，保留修复与三份证据并停止当前项目回写；resume 先重试依赖回写，已安全合入的路径可幂等处理。不跨仓库执行 add、commit 或 push。
+对于旧任务，受管理的纯源码快照会补齐 Git 信息且不覆盖文件。基础设施此前自行克隆的目录，仅在独立 Git 仓库根路径与远端来源匹配时纳入管理；HTTPS/SSH 等同源 URL 会归一化核对，保留全部未提交改动。这类目录以其克隆 HEAD 文件作为文件基线，以便识别此前的快照改动。Git HEAD、暂存内容和标志受保护，正常的 stat 缓存或 index 格式刷新不会误报。
 
-对于旧任务，受管理的纯源码快照会补齐 Git 信息且不覆盖文件。基础设施此前自行克隆的目录，仅在独立 Git 仓库根路径与远端来源匹配时纳入管理；HTTPS/SSH 等同源 URL 会归一化核对，保留全部未提交改动。这类目录以其克隆 HEAD 文件作为修复基线，避免把已有修复当作“无改动”而漏掉回写。Git HEAD、暂存内容和标志受保护，正常的 stat 缓存或 index 格式刷新不会误报。
+首次复制依赖时，指向仓库内已纳入快照目录的相对链接只保留原目录。指向已纳入快照的普通文件的相对链接按独立文件复制，Rust 源码、Cargo.toml 和 Cargo.lock 链接仍会被拒绝。不会在快照中重建链接。
 
 原路径确实不存在、依赖使用绝对路径或超出同级目录布局、源码包含符号链接或运行目录目标被无关内容占用、克隆来源不符时，脚本报告具体环境问题并保留现场，不改写项目依赖路径或覆盖现有内容。
 
@@ -163,11 +163,11 @@ UI fixture 的 Rust 源码已在先前任务修改时，后续任务可只同步
 
 ## 日志和冲突现场
 
-- `session-v3.json`：当前阶段、worker 队列、已完成结果、未解决风格项、最终检查和合并结果，以及 `local_dependency_repairs`、`dependency_syntax_results`、`dependency_merge_results`。
+- `session-v3.json`：当前阶段、worker 队列、已完成结果、未解决风格项、最终检查和合并结果。旧版本记录的依赖回写字段仅供查阅。
 - `standards-snapshot/`：本轮审查锁定的规范原文、逐文件摘要和来源；resume 不自动升级。`resume-checkpoints/session-*.json` 在每次恢复修改状态前保留原记录。
 - `logs/failures/failure-NNNN.json`：阶段执行异常的完整原因、调用栈、运行目录和集成树；`session-v3.json` 的 `last_failure` 指向最近一次失败。异常时保留任务队列与工作树，打印退出码、失败阶段、日志位置及 resume 命令；依赖准备阶段标记为 `preparing-dependencies`。
 - `.project-alias-*.json`：回指映射的归属与历次隔离目标，支持中断恢复和集成树切换；不会指向原仓库。
-- `dependency-repair-bases/`：依赖修复前的独立文件基线及摘要。
+- `dependency-repair-bases/`：依赖快照的独立文件基线及摘要。
 - `dependency-checks/`、`dependency-writebacks/`：逐依赖语法检查、三方合并结果及冲突现场。
 - `logs/worker-N/v3/task-*.before.json`、`task-*.accepted.json`：中断恢复快照和已接受审查结果；同目录保留 agent JSON 与日志。
 - `logs/worker-N/v3/source-snapshots/<sha256>.bin`、`source-diffs/task-NNNN/*.diff`：任务起始时的真实 Rust/诊断源码及恢复时的累计差异。起始内容可以包含未提交修改；不以 HEAD 差异代替任务差异。旧任务缺少源码时，仅在内容摘要匹配后复用基线，否则明确记录缺失证据，不把当前文件冒充起始版本。

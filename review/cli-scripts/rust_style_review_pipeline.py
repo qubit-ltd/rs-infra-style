@@ -1227,26 +1227,28 @@ def _execute_session(session, runtime, *, model=None, env=None, mode='fix', skip
         session['repair_paths'] = []
         save_session(runtime, session)
     paths = _changes(session, integration) | set(session.get('repair_paths', []))
-    session['phase'] = 'preparing-dependencies'
-    save_session(runtime, session)
-    dependency_repairs = DependencyRepairs(Path(session['repo']), integration, runtime)
-    prepare_environment = dependency_repairs.prepare
-    dependency_environment = prepare_environment()
-    # Dependency preparation may move the managed worktree and leave its entry
-    # as an alias. Keep the journaled session entry, but scan the physical tree.
-    integration = integration.resolve(strict=True)
-    dependency_errors = dependency_repairs.validate()
-    if dependency_errors:
-        session['phase'] = 'incomplete'
-        session['dependency_errors'] = dependency_errors
+    dependency_repairs = None
+    prepare_environment = None
+    dependency_environment = None
+    if not skip_alignment:
+        session['phase'] = 'preparing-dependencies'
         save_session(runtime, session)
-        print(f'本地依赖修复范围检查失败：{dependency_errors}', flush=True)
-        return 1
+        dependency_repairs = DependencyRepairs(Path(session['repo']), integration, runtime, read_only=True)
+
+        def prepare_environment():
+            environment = dependency_repairs.prepare()
+            if errors := dependency_repairs.validate():
+                raise ValueError(f'本地依赖快照已被修改，保留现场：{errors}')
+            return environment
+
+        dependency_environment = prepare_environment()
+        # Dependency preparation can relocate the managed integration worktree.
+        integration = integration.resolve(strict=True)
     _integration_review(session, runtime, integration, model=model, env=env,
                         dependency_context=dependency_environment)
     paths |= _changes(session, integration) | set(session.get('repair_paths', []))
     checked = _checked_inputs(integration, paths)
-    checked['<repair-algorithm>'] = 'coordinator-rounds-v1'
+    checked['<repair-algorithm>'] = 'project-only-v2'
     checked['<selection-mode>'] = session.get('selection_mode', 'all')
     if dependency_environment:
         checked['<local-dependency-snapshots>'] = dependency_environment
@@ -1273,52 +1275,19 @@ def _execute_session(session, runtime, *, model=None, env=None, mode='fix', skip
             failed_check = '语法检查未完成（alignment 已显式跳过）' if skip_alignment else 'alignment 或语法检查未完成'
             print(f'{failed_check}；日志：{runtime / "logs/final-style"}', flush=True)
             return 1
-        session['local_dependency_repairs'] = dependency_repairs.changes()
-        session['dependency_syntax_results'] = {}
-        for repair in session['local_dependency_repairs']:
-            dependency_tree = Path(repair['tree'])
-            print(f'本地依赖编译器纯语法检查：{dependency_tree}', flush=True)
-            dependency_report = finalize_style(dependency_tree, runtime / 'dependency-checks' / dependency_tree.name,
-                repair['paths'], run_codex=run_codex, model=model, env=env, alignment=False, allow_repair=False)
-            session['dependency_syntax_results'][repair['tree']] = dependency_report
-            if not dependency_report['ok']:
-                session['phase'] = 'incomplete'
-                save_session(runtime, session)
-                print(f'本地依赖语法检查未完成：{dependency_tree}；现场及修复已保留', flush=True)
-                return 1
         paths = _changes(session, integration) | set(session.get('repair_paths', []))
         session['checked_fingerprint'] = _checked_inputs(integration, paths)
-        session['checked_fingerprint']['<repair-algorithm>'] = 'coordinator-rounds-v1'
+        session['checked_fingerprint']['<repair-algorithm>'] = 'project-only-v2'
         session['checked_fingerprint']['<selection-mode>'] = session.get('selection_mode', 'all')
-        dependency_environment = prepare_environment()
+        dependency_environment = prepare_environment() if prepare_environment else None
         if dependency_environment:
             session['checked_fingerprint']['<local-dependency-snapshots>'] = dependency_environment
         session['checked_alignment_skipped'] = skip_alignment
         save_session(runtime, session)
-    session['local_dependency_repairs'] = dependency_repairs.changes()
+    elif prepare_environment:
+        prepare_environment()
     session['phase'] = 'merging'
     save_session(runtime, session)
-    dependency_conflicts = False
-    for repair in session['local_dependency_repairs']:
-        dependency_tree = Path(repair['tree'])
-        print(f'合并本地依赖修复：{dependency_tree} → {repair["source"]}；路径 {len(repair["paths"])} 个', flush=True)
-        dependency_result = write_back(Path(repair['source']), dependency_tree, None,
-            runtime / 'dependency-writebacks' / dependency_tree.name, repair['paths'],
-            run_codex=run_codex, model=model, env=env, base_tree=Path(repair['base_tree']),
-            validate=lambda merged, planned: finalize_style(
-                merged, Path(merged).parent, planned, run_codex=run_codex,
-                model=model, env=env, alignment=False, allow_repair=False))
-        session.setdefault('dependency_merge_results', {})[repair['tree']] = dependency_result
-        save_session(runtime, session)
-        if dependency_result['conflict_paths']:
-            dependency_conflicts = True
-            print(f'请手动解决依赖回写冲突：{repair["source"]}：{dependency_result["conflict_paths"]}；'
-                  f'现场：{dependency_result["artifacts"]}', flush=True)
-    if dependency_conflicts:
-        session['phase'] = 'conflicts'
-        save_session(runtime, session)
-        print('本地依赖尚有未解决冲突，保留当前项目集成树，停止项目回写。', flush=True)
-        return 1
     print(f'合并到原始工作树：{session["repo"]}；Rust 路径 {len(rust_changes(integration))} 个；'
           f'必要依赖文件 {len(set(session.get("repair_paths", [])))} 个\n'
           f'  合并现场目录：{runtime / "writeback-v3"}', flush=True)
@@ -1389,7 +1358,10 @@ def main(argv=None) -> int:
     parser.add_argument('--skip-alignment', action='store_true',
                         help='显式跳过本次 alignment，保留语法检查并合并到原工作区')
     parser.add_argument('--parallel', type=int, default=5)
-    parser.add_argument('--mode', choices=['fix', 'review'])
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--mode', choices=['fix', 'review'])
+    mode.add_argument('--review', dest='mode', action='store_const', const='review',
+                      help='等同于 --mode review，只审阅，不准备依赖、执行 alignment 或回写')
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--fix', action='store_true',
                         help='先用 Analyzer 扫描，仅对 error 命中文件执行完整语义审查与修正')

@@ -1184,6 +1184,15 @@ class PipelineTests(unittest.TestCase):
                 pipeline.main(['--fix', str(self.repo)])
         allocate.assert_not_called()
 
+    def test_review_flag_stops_before_dependency_preparation(self):
+        self.legacy(self.result())
+        session = pipeline.read_legacy_session(self.run)
+        with patch.object(pipeline, 'new_session', return_value=session), \
+             patch.object(pipeline, 'DependencyRepairs') as dependencies:
+            self.assertEqual(pipeline.main(['--review', str(self.repo)]), 0)
+        self.assertEqual(session['mode'], 'review')
+        dependencies.assert_not_called()
+
     def test_fix_rejects_review_mode(self):
         with self.assertRaises(SystemExit):
             pipeline.main(['--fix', '--mode', 'review', str(self.repo)])
@@ -1647,9 +1656,11 @@ class PipelineTests(unittest.TestCase):
         # Identical completed review inputs survive integration without another agent call.
         with patch.object(pipeline, 'review_one', side_effect=AssertionError(
                 'valid completed review unexpectedly repeated')) as review, \
-             patch.object(pipeline, 'run_codex', side_effect=AssertionError('unexpected agent')):
+             patch.object(pipeline, 'run_codex', side_effect=AssertionError('unexpected agent')), \
+             patch.object(pipeline, 'DependencyRepairs') as dependencies:
             self.assertEqual(pipeline.main(['--resume', str(self.run), '--skip-alignment']), 0)
         review.assert_not_called()
+        dependencies.assert_not_called()
         saved = json.loads((self.run / 'session-v3.json').read_text())
         self.assertEqual(saved['phase'], 'completed')
         self.assertTrue(saved['final_style']['alignment_skipped'])
@@ -1973,7 +1984,6 @@ class PipelineTests(unittest.TestCase):
             copied = tree.parent / 'dependency'
             self.assertFalse(copied.is_symlink())
             self.assertTrue((copied / 'Cargo.toml').is_file())
-            (copied / 'lib.rs').write_text('// formatted\n')
             kwargs['prepare_environment']()
             self.assertEqual((dependency / 'lib.rs').read_text(), '// original\n')
             return {'ok': True}
@@ -1981,82 +1991,29 @@ class PipelineTests(unittest.TestCase):
              patch.object(pipeline, 'write_back', return_value={'applied_paths': [], 'conflict_paths': []}):
             self.assertEqual(pipeline.execute_session(session, self.run), 0)
             self.assertEqual(pipeline.execute_session(session, self.run), 0)
-            self.assertEqual(check.call_count, 2)
+            check.assert_called_once()
 
-    def test_dependency_source_repair_is_validated_and_merged_into_dirty_original(self):
-        self.legacy(self.result())
-        dependency = self.repo.parent / 'dependency'
-        (dependency / 'src').mkdir(parents=True)
-        (dependency / 'Cargo.toml').write_text('[package]\nname="dep"\nversion="0.1.0"\nedition="2021"\n')
-        content = '// original\n' + ''.join(f'// line {i}\n' for i in range(15)) + 'pub fn value() -> u8 { missing }\n'
-        source = dependency / 'src/lib.rs'
-        source.write_text(content)
-        git(dependency, 'init', '-q')
-        git(dependency, 'config', 'user.name', 'Test')
-        git(dependency, 'config', 'user.email', 'test@example.com')
-        git(dependency, 'add', '.')
-        git(dependency, 'commit', '-qm', 'dependency')
-        source.write_text(content.replace('// original', '// staged'))
-        git(dependency, 'add', 'src/lib.rs')
-        head = git(dependency, 'rev-parse', 'HEAD')
-        staged = git(dependency, 'diff', '--cached', '--binary')
-        for tree in (self.integration, self.worker):
-            manifest = tree / 'Cargo.toml'
-            manifest.write_text(manifest.read_text() + '[dependencies]\ndep={path="../dependency"}\n')
-        infra = self.integration / '.infra/bin'
-        infra.mkdir(parents=True)
-        align = infra / 'align-ci.sh'
-        align.write_text('#!/bin/sh\ncargo check --offline --all-targets\n')
-        align.chmod(0o755)
-        session = pipeline.read_legacy_session(self.run)
-        calls = []
-        def agent(command, log, prompt, env):
-            calls.append(prompt)
-            snapshot = self.run / 'dependency/src/lib.rs'
-            self.assertIn(str(snapshot.parent.parent), prompt)
-            snapshot.write_text(snapshot.read_text().replace('missing', '42'))
-            source.write_text(source.read_text().replace('// staged', '// staged\n// later edit'))
-            log.write_text('fixed local dependency')
-            return subprocess.CompletedProcess(command, 0)
-        with patch.object(pipeline, 'run_codex', side_effect=agent):
-            self.assertEqual(pipeline.execute_session(session, self.run), 0)
-            self.assertEqual(pipeline.execute_session(session, self.run), 0)
-        self.assertEqual(len(calls), 1)
-        self.assertIn('42', source.read_text())
-        self.assertIn('// later edit', source.read_text())
-        self.assertEqual(git(dependency, 'rev-parse', 'HEAD'), head)
-        self.assertEqual(git(dependency, 'diff', '--cached', '--binary'), staged)
-        self.assertTrue(session['local_dependency_repairs'])
-        self.assertTrue(session['dependency_merge_results'])
-
-    def test_dependency_conflict_preserves_repairs_and_resume_retries_before_project(self):
+    def test_legacy_dependency_repair_cannot_write_back_on_resume(self):
         self.legacy(self.result())
         dependency = self.repo.parent / 'dependency'
         dependency.mkdir()
         (dependency / 'Cargo.toml').write_text('[package]\nname="dep"\nversion="0.1.0"\n')
-        (dependency / 'lib.rs').write_text('pub fn before() {}\n')
+        source = dependency / 'lib.rs'
+        source.write_text('pub fn before() {}\n')
         for tree in (self.integration, self.worker):
             manifest = tree / 'Cargo.toml'
             manifest.write_text(manifest.read_text() + '[dependencies]\ndep={path="../dependency"}\n')
         session = pipeline.read_legacy_session(self.run)
         def finalize(tree, *args, **kwargs):
-            if kwargs.get('alignment', True):
-                (self.run / 'dependency/lib.rs').write_text('pub fn repaired() {}\n')
+            (self.run / 'dependency/lib.rs').write_text('pub fn repaired() {}\n')
             return {'ok': True}
-        calls = []
-        def writeback(repo, source, head, runtime, paths, **kwargs):
-            calls.append(str(repo))
-            failed = len(calls) == 1
-            return {'conflict_paths': ['lib.rs'] if failed else [],
-                    'applied_paths': [], 'artifacts': str(runtime)}
-        with patch.object(pipeline, 'finalize_style', side_effect=finalize) as check, \
-             patch.object(pipeline, 'write_back', side_effect=writeback):
+        with patch.object(pipeline, 'finalize_style', side_effect=finalize), \
+             patch.object(pipeline, 'write_back') as write:
             self.assertEqual(pipeline.execute_session(session, self.run), 1)
-            self.assertEqual(calls, [str(dependency)])
-            session = json.loads((self.run / pipeline.SESSION).read_text())
-            self.assertEqual(pipeline.execute_session(session, self.run), 0)
-            self.assertEqual(check.call_count, 2)
-        self.assertEqual(calls, [str(dependency), str(dependency), str(self.repo)])
+            resumed = pipeline.load_session(self.run)
+            self.assertEqual(pipeline.execute_session(resumed, self.run), 1)
+            write.assert_not_called()
+        self.assertEqual(source.read_text(), 'pub fn before() {}\n')
         self.assertEqual((self.run / 'dependency/lib.rs').read_text(), 'pub fn repaired() {}\n')
 
     def test_environment_exception_reports_phase_runtime_and_preserves_review_progress(self):

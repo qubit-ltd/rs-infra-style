@@ -19,7 +19,7 @@ _EXCLUDED = {'.git', 'target', 'node_modules', '__pycache__'}
 _MARKER = '.rust-review-dependency.json'
 
 
-def _files(root):
+def _files(root, *, source_links=None):
     tracked_paths = None
     tracked = subprocess.run(['git', '-C', str(root), 'rev-parse', '--show-toplevel'],
                              capture_output=True, text=True)
@@ -46,11 +46,36 @@ def _files(root):
                 and tracked_paths is not None and item.name not in tracked_paths
                 and item.resolve() == root.resolve()):
             continue
-        if item.is_symlink() or any(parent.is_symlink() for parent in item.parents
-                                    if parent != root and root in parent.parents):
+        if any(parent.is_symlink() for parent in item.parents
+               if parent != root and root in parent.parents):
             raise ValueError(f'依赖快照不允许符号链接，以免修改原仓库：{item}')
+        if item.is_symlink():
+            if source_links is None or os.path.isabs(os.readlink(item)):
+                raise ValueError(f'依赖快照不允许符号链接，以免修改原仓库：{item}')
+            source_links.append(item)
+            continue
         if item.is_file():
             yield item
+
+
+def _snapshot_inputs(root):
+    """Resolve aliases only against visible inputs, never copy through a link."""
+    links = []
+    files = set(_files(root, source_links=links))
+    inputs = {path: path for path in files}
+    for link in links:
+        try:
+            target = link.resolve(strict=True)
+        except (OSError, RuntimeError) as error:
+            raise ValueError(f'依赖快照符号链接无法解析：{link}') from error
+        if target in files and link.suffix != '.rs' and link.name not in ('Cargo.toml', 'Cargo.lock'):
+            inputs[link] = target
+        elif target != root and root in target.parents and any(target in path.parents for path in files):
+            # Directory aliases duplicate an already included subtree.
+            continue
+        else:
+            raise ValueError(f'依赖快照不允许符号链接，以免修改原仓库：{link}')
+    return inputs
 
 
 def _dependency_paths(document):
@@ -440,11 +465,11 @@ def prepare_dependencies(repo, tree, runtime):
                     metadata = json.loads(marker.read_text())
                 _manage_git(copy_root, source_root, metadata)
             else:
-                source_files = list(_files(source_root))
+                source_files = _snapshot_inputs(source_root)
                 staging = Path(tempfile.mkdtemp(prefix='.dependency-', dir=runtime)) / 'snapshot'
                 staging.mkdir()
-                for source_file in source_files:
-                    copied = staging / source_file.relative_to(source_root)
+                for destination_file, source_file in source_files.items():
+                    copied = staging / destination_file.relative_to(source_root)
                     copied.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(source_file, copied)
                 list(_files(staging))
@@ -466,9 +491,10 @@ def prepare_dependencies(repo, tree, runtime):
 class DependencyRepairs:
     """Track cumulative dependency repairs against immutable pre-repair files."""
 
-    def __init__(self, repo, tree, runtime):
+    def __init__(self, repo, tree, runtime, *, read_only=False):
         self.repo, self.tree, self.runtime = (Path(path).resolve() for path in (repo, tree, runtime))
         self.records = {}
+        self.read_only = read_only
 
     @staticmethod
     def _state(root):
@@ -547,6 +573,9 @@ class DependencyRepairs:
             invalid = []
             for path in saved['state'].keys() | current.keys():
                 if saved['state'].get(path) == current.get(path):
+                    continue
+                if self.read_only:
+                    invalid.append(path)
                     continue
                 allowed = path.endswith('.rs') or Path(path).name == 'Cargo.lock'
                 if Path(path).name == 'Cargo.toml' and path in saved['state']:
