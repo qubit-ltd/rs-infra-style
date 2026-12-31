@@ -42,8 +42,10 @@ def run_codex(command, log_path, prompt, env):
     return _run_codex(command, log_path, prompt, env)
 
 
-def proxy_environment(enabled):
+def proxy_environment(enabled: bool | None):
     env = dict(os.environ)
+    if enabled is None:
+        return env
     if not enabled:
         for name in ('http_proxy', 'https_proxy', 'all_proxy', 'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY'):
             env.pop(name, None)
@@ -1375,8 +1377,10 @@ def main(argv=None) -> int:
     parser.add_argument('--worktree', action='store_true', help='兼容参数；修正始终在隔离树执行')
     parser.add_argument('--model', '-m', default='gpt-6-luna',
                         help='审查模型（默认：gpt-6-luna）')
-    parser.add_argument('--proxy', action='store_true', default=True)
-    parser.add_argument('--no-proxy', dest='proxy', action='store_false')
+    parser.add_argument('--proxy', action='store_true', default=None,
+                        help='使用 Cursor CLI 代理配置（默认继承当前进程环境）')
+    parser.add_argument('--no-proxy', dest='proxy', action='store_false',
+                        help='清除传给审查进程的 HTTP、HTTPS 和 ALL 代理环境变量')
     parser.add_argument('--debug', action='store_true')
     args = parser.parse_args(argv)
     try:

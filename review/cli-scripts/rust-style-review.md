@@ -19,6 +19,8 @@ rust-style-review.sh --resume /tmp/rust-review.n856rux3 --skip-alignment
 
 路径可以指向仓库、子目录或单个 Rust 文件。修正模式一律在隔离 worktree 内进行；兼容接受 `--worktree`。`--mode review` 只审阅，不执行 alignment、修复或回写。恢复沿用原运行模式，不能将只读运行切换为修正运行。
 
+默认继承当前进程的代理环境。显式指定 `--proxy` 时读取 `~/.cursor/cli-proxy.json` 中启用的代理，指定 `--no-proxy` 时清除审查子进程的 HTTP、HTTPS 和 ALL 代理环境变量。Codex 工作区路由发现超时使用已有的 30 秒等待和重试上限，重试耗尽时会在日志和任务状态中标明超时原因。
+
 ### 只为 Analyzer 命中文件启动审查：`--fix`
 
 `--fix` 表示先由 Analyzer 找出错误，再调用 agent 修复命中文件。不加开关时保持原有行为，所有请求文件都接受全面风格审查。它不是 `--mode fix` 的别名；后者仅选择原有的修正执行模式。

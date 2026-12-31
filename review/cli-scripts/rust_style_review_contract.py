@@ -159,6 +159,14 @@ def revalidation_contract(tree, path, worker, report):
     return key, bool(scope or missing_context or companion or missing_read_correction or semantic_rechecks)
 
 
+WORKSPACE_ROUTING_TIMEOUT = 'workspace routing discovery timed out'
+
+
+def workspace_routing_timed_out(text):
+    last_line = text.rstrip().rpartition('\n')[2]
+    return last_line.lower() == f'error: {WORKSPACE_ROUTING_TIMEOUT}'
+
+
 class AgentExecutionError(RuntimeError):
     """A failed model invocation is not an unsuccessful source-code repair."""
 
@@ -167,6 +175,9 @@ class AgentExecutionError(RuntimeError):
         self.kind = ('provider_rejection' if 'invalid prompt' in lowered and
                      ('usage policy' in lowered or 'flagged' in lowered)
                      else 'agent_execution')
+        if workspace_routing_timed_out(text):
+            self.kind = 'workspace_routing_timeout'
+            detail = f'（Codex: {WORKSPACE_ROUTING_TIMEOUT}。检查当前网络和代理设置后可恢复运行）'
         self.code = code
         self.log = str(log)
         super().__init__(f'审查 agent 退出 {code}；执行失败类别：{self.kind}{detail}；现场与日志保留：{log}')

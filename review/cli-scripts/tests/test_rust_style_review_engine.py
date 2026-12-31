@@ -414,6 +414,35 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(outcome.returncode, 1)
         self.assertEqual(invoke.call_count, 1)
 
+    def test_workspace_routing_timeout_retries_and_only_classifies_the_final_failure(self):
+        timeout = b'ERROR: Reconnecting... 5/5\nERROR: workspace routing discovery timed out\n'
+        for final_output, code, kind in (
+                (b'finished\n', 0, None),
+                (timeout, 1, 'workspace_routing_timeout'),
+                (b'ERROR: authentication failed\n', 1, 'agent_execution')):
+            with self.subTest(final_output=final_output):
+                log = self.root / 'routing.log'
+                command = ['codex', 'exec', '--model', 'selected-model', '-']
+                attempts = iter([(timeout, 1), (final_output, code)])
+
+                def run(actual, **kwargs):
+                    self.assertEqual(actual, command)
+                    output, status = next(attempts)
+                    kwargs['stdout'].write(output)
+                    return subprocess.CompletedProcess(actual, status)
+
+                with patch.dict(os.environ, {'RUST_STYLE_REVIEW_MAX_RETRIES': '1'}), \
+                     patch.object(engine.subprocess, 'run', side_effect=run) as invoke, \
+                     patch('time.sleep') as sleep:
+                    outcome = engine.run_codex(command, log, 'review', None)
+                self.assertEqual(invoke.call_count, 2)
+                sleep.assert_called_once_with(30)
+                self.assertEqual(outcome.returncode, code)
+                self.assertTrue(log.read_bytes().startswith(timeout))
+                if kind:
+                    error = engine.AgentExecutionError(outcome.returncode, log, log.read_text())
+                    self.assertEqual(error.record()['kind'], kind)
+
     def test_attr_repair_can_modify_directly_related_trait_declaration(self):
         trait = self.tree / 'src/contract.rs'
         trait.write_text('pub trait Api { fn value(&self) -> u32; }\n')

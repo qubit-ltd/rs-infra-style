@@ -467,6 +467,29 @@ class PipelineTests(unittest.TestCase):
                 pipeline.main(['--dry-run', str(self.repo)])
         self.assertIn('审查模型：gpt-6-luna', output.getvalue())
 
+    def test_resume_inherits_proxy_environment_unless_explicitly_overridden(self):
+        session = {'repo': str(self.repo), 'integration': str(self.integration),
+                   'workers': [], 'phase': 'review', 'org_repair_policy': pipeline.ORG_REPAIR_POLICY}
+        cursor = self.run / '.cursor'
+        cursor.mkdir()
+        (cursor / 'cli-proxy.json').write_text(json.dumps({
+            'proxy': {'enabled': True, 'url': 'http://cursor.example:8080'},
+        }))
+        current = 'http://shell.example:8080'
+        for options, expected in [
+                ([], current),
+                (['--proxy'], 'http://cursor.example:8080'),
+                (['--no-proxy'], None)]:
+            with self.subTest(options=options), \
+                 patch.dict(os.environ, {'HTTPS_PROXY': current}), \
+                 patch.object(Path, 'home', return_value=self.run), \
+                 patch.object(pipeline.standard_source, 'prepare'), \
+                 patch.object(pipeline, 'load_session', return_value=session), \
+                 patch.object(pipeline, 'execute_session', return_value=0) as execute, \
+                 redirect_stdout(io.StringIO()):
+                self.assertEqual(pipeline.main(['--resume', str(self.run), *options]), 0)
+                self.assertEqual(execute.call_args.kwargs['env'].get('HTTPS_PROXY'), expected)
+
     def test_failed_review_does_not_enqueue_new_dependency_context_sources(self):
         import threading
         self.legacy(self.result())
