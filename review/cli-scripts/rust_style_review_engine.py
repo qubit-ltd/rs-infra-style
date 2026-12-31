@@ -15,7 +15,8 @@ import difflib
 
 import rust_style_review_state as state
 import rust_style_review_config as config
-from rust_style_review_contract import AgentExecutionError, COPYRIGHT_CONFIGS, project_context
+from rust_style_review_contract import (AgentExecutionError, COPYRIGHT_CONFIGS, project_context,
+                                        workspace_routing_timed_out)
 from rust_style_review_merge import git, regular_destination, safe_path
 from rust_style_review_context import INDEX, compatible_index_change, install_dependency_context
 from rust_style_review_standard import RULES
@@ -175,15 +176,17 @@ def run_codex(command, log_path, prompt, env):
                 tail = recorded.read().decode(errors='replace').lower()
             overloaded = ('selected model is at capacity' in tail
                           or ('429' in tail and 'too many requests' in tail))
-            if not overloaded or attempt == retries:
+            routing_timeout = workspace_routing_timed_out(tail)
+            if not (routing_timeout or overloaded) or attempt == retries:
                 return outcome
-            note = f'模型容量不足；保留当前任务改动和模型，30 秒后重试（{attempt + 1}/{retries}）；日志：{log_path}'
+            reason = 'Codex 工作区路由发现超时' if routing_timeout else '模型容量不足'
+            note = f'{reason}；保留当前任务改动和模型，30 秒后重试（{attempt + 1}/{retries}）；日志：{log_path}'
             print(f'    {note}', flush=True)
             output.write(('\n' + note + '\n').encode())
             output.flush()
             time.sleep(30)
             if attempt == 0:
-                prompt += ('\n这是模型容量错误后的同一任务重试。保留此前重试已写入的改动；'
+                prompt += ('\n这是临时执行错误后的同一任务重试。保留此前重试已写入的改动；'
                            '它们仍属于原任务起始快照后的累计差异，须一并读取、核对和报告，不能丢弃或仅报告本次新增改动。')
 
 
