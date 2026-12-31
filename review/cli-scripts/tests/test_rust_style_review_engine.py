@@ -605,6 +605,75 @@ class EngineTests(unittest.TestCase):
         engine.review_one(self.tree, 'src/lib.rs', self.root / 'logs', run_agent=agent,
             repair_findings=[{'id': 'ORG-001', 'path': 'src/lib.rs', 'evidence': '多个 ABI 别名'}])
 
+    def test_inline_test_retry_prioritizes_remaining_moves_from_accepted_review(self):
+        main = 'src/lib.rs'
+        source = self.tree / main
+        logs = self.root / 'logs'
+        source.write_text(
+            '#[cfg(test)]\nmod tests {\n'
+            '    #[test]\n    fn test_moved() {}\n'
+            '    #[test]\n    fn test_pending() {}\n'
+            '    #[test]\n    fn test_private() {}\n}\n')
+        old = self.result()
+        finding = {'id': 'TEST-001', 'path': main, 'evidence': 'One test still needs migration'}
+        old['unresolved'] = [finding]
+        old['inline_tests'] = [
+            {'path': main, 'function': name, 'line': line, 'conclusion': conclusion,
+             'access_boundary_evidence': evidence}
+            for name, line, conclusion, evidence in (
+                ('test_moved', 4, 'MOVE_TO_SRC_TESTS', 'already moved'),
+                ('test_pending', 6, 'MOVE_TO_SRC_TESTS', 'crate contract'),
+                ('test_private', 8, 'KEEP_INLINE', 'private field'))]
+        target = 'src/tests/lib_tests.rs'
+        old['read_paths'].append(target)
+        old['changed_paths'] = [
+            {'path': main, 'change': 'MODIFIED', 'reason': 'Remove migrated test'},
+            {'path': target, 'change': 'ADDED', 'reason': 'Mirror the crate test'}]
+
+        def move_first_test():
+            (self.tree / target).parent.mkdir()
+            (self.tree / target).write_text('#[test]\nfn test_moved() {}\n')
+            source.write_text(source.read_text().replace('    #[test]\n    fn test_moved() {}\n', ''))
+
+        engine.review_one(self.tree, main, logs, run_agent=self.agent(old, move_first_test))
+        prompt_prefix = '优先修复已定位的内嵌测试'
+        baseline = source.read_text()
+        source.write_text('// external change\n' + baseline)
+        self.assertEqual(engine.pending_inline_test_moves(self.tree, main, logs), [])
+        source.write_text(baseline)
+
+        def finish_migration(command, log, prompt, env):
+            self.assertTrue(prompt.startswith(prompt_prefix))
+            priority, _, _ = prompt.partition('主审 main_file:')
+            self.assertIn('test_pending', priority)
+            self.assertIn('"line": 4', priority)
+            self.assertIn('crate contract', priority)
+            self.assertNotIn('test_moved', priority)
+            self.assertNotIn('test_private', priority)
+            schema = json.loads(Path(command[command.index('--output-schema') + 1]).read_text())
+            self.assertEqual(schema['properties']['inline_tests']['minItems'], 2)
+            result = self.result()
+            result['inline_tests'] = [{**item, 'line': item['line'] - 2}
+                                      for item in old['inline_tests'][1:]]
+            result['read_paths'].append(target)
+            result['changed_paths'] = [
+                {'path': main, 'change': 'MODIFIED', 'reason': 'Remove remaining migrated test'},
+                {'path': target, 'change': 'MODIFIED', 'reason': 'Finish crate test migration'}]
+
+            def edit():
+                source.write_text(baseline.replace('    #[test]\n    fn test_pending() {}\n', ''))
+                destination = self.tree / target
+                destination.write_text(destination.read_text() + '#[test]\nfn test_pending() {}\n')
+
+            return self.agent(result, edit)(command, log, prompt, env)
+
+        accepted = engine.review_one(self.tree, main, logs, run_agent=finish_migration,
+                                     repair_findings=[finding])
+        self.assertEqual(accepted['findings'], [])
+        self.assertEqual({item['id'] for item in accepted['rules']}, state.rule_ids())
+        self.assertIn('fn test_private()', source.read_text())
+        self.assertIn('fn test_pending()', (self.tree / target).read_text())
+
     def test_focused_org_repair_verifies_move_and_cannot_replace_full_review(self):
         main = 'src/lib.rs'
         owner = 'src/native/process.rs'

@@ -15,7 +15,8 @@ import difflib
 
 import rust_style_review_state as state
 import rust_style_review_config as config
-from rust_style_review_contract import (AgentExecutionError, COPYRIGHT_CONFIGS, project_context,
+from rust_style_review_contract import (AgentExecutionError, COPYRIGHT_CONFIGS, INLINE_TEST_RULES,
+                                        pending_inline_test_moves, project_context,
                                         workspace_routing_timed_out)
 from rust_style_review_merge import git, regular_destination, safe_path
 from rust_style_review_context import INDEX, compatible_index_change, install_dependency_context
@@ -570,6 +571,11 @@ def review_one(tree: Path, path: str, logs: Path, *, run_agent=run_codex,
                    '互相引用、marker trait、sealed 边界及类型数量多，都应通过局部模块边界处理；'
                    '不能仅说明可以拆分而不实施，也不要扩大公开 API。'
                    '\n适用的远程 DOC-003 正文：\n' + rule_section('DOC-003'))
+        if candidates:
+            prompt += ('\n发现内嵌测试后，先核对测试函数、所用 helper 与实际访问边界。'
+                       '确认可迁移的一组后立即应用补丁，移除源端代码、补齐目标导入并注册目标模块，再继续下一组。'
+                       '保留测试行为、属性和 feature gate；确需私有访问的测试按规则保留，不扩大可见性。'
+                       '在本次调用处理全部可独立迁移的候选，其他规则仍须逐项复核。')
         if ('tests' in Path(path).parts
                 or any(item.get('id') in ('TEST-002', 'TEST-003')
                        for item in repair_findings or [] if isinstance(item, dict))):
@@ -596,10 +602,17 @@ def review_one(tree: Path, path: str, logs: Path, *, run_agent=run_codex,
                        'DOC-003 的示例要求按规则适用范围判断，不因类型私有就自动要求公开类型的完整示例。'
                        '处理以下发现，不能只重复上一轮未修复的理由：\n'
                        + json.dumps(repair_findings, ensure_ascii=False))
-            if any(item.get('id') in ('TEST-001', 'TEST-002') for item in repair_findings
-                   if isinstance(item, dict)):
-                prompt += ('\ninline 测试续修：按可独立迁移的测试分批落地，每批同步移除源块、补齐目标导入并核对模块注册。'
-                           '依赖私有实现且不能保持可见性的测试留在原处，逐项说明依据，不阻塞其他可迁移的测试。')
+            if candidates and any(item.get('id') in INLINE_TEST_RULES for item in repair_findings):
+                moves = pending_inline_test_moves(tree, path, logs, candidates=candidates)
+                priority = ('优先修复已定位的内嵌测试。本任务覆盖技能默认审查顺序。'
+                            '读取适用规则和项目约定后，先读下列候选所在的测试块、所需 helper 与目标模块入口。'
+                            '核对一组后立即迁移，再处理下一组；随后复核全文件和全部规则。'
+                            '每批同步移除源块、补齐目标导入并核对模块注册，保留原测试体、属性和 feature gate。'
+                            '在本次调用处理全部可独立迁移的候选；依赖私有实现的测试按规则保留并逐项说明。'
+                            '下列历史证据只用于安排顺序，须按当前源码核实，不能替代本次规则与候选报告。\n'
+                            + json.dumps(moves, ensure_ascii=False) + '\n')
+                if moves:
+                    prompt = priority + prompt
             if any(item.get('id') == 'IMPORT-001' for item in repair_findings
                    if isinstance(item, dict)):
                 prompt += ('\nIMPORT-001 续修：相邻同组导入被空行分隔时，先合组，再核对合组后的 rustfmt 顺序。'

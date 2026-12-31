@@ -189,6 +189,44 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(review.call_count, 1)
         self.assertEqual(session['task_attempts']['src/lib.rs'], 5)
 
+    def test_exhausted_inline_test_migration_gets_only_one_targeted_retry(self):
+        import threading
+        self.legacy(self.result())
+        session = pipeline.read_legacy_session(self.run)
+        worker = session['workers'][0]
+        path = 'src/lib.rs'
+        finding = {'id': 'TEST-001', 'path': path, 'evidence': 'A crate contract test is still inline'}
+        worker.update(pending=[path], done=[], inputs={}, findings={path: [finding]},
+                      errors={path: '续审未收敛：原调用额度已用尽'})
+        session.update(task_attempt_limit=4, task_attempts={path: 4})
+        source = self.worker / path
+        source.write_text('#[test]\nfn test_contract() {}\n')
+        logs = self.run / 'logs' / self.worker.name / 'v3'
+        logs.mkdir(parents=True, exist_ok=True)
+
+        def record_attempt(number, line):
+            (logs / f'task-{number:04d}.accepted.json').write_text(json.dumps({
+                'main_file': path, 'mode': 'fix', 'findings': [finding],
+                'inputs': pipeline.fingerprint(self.worker, [path]),
+                'inline_tests': [{'path': path, 'function': 'test_contract', 'line': line,
+                                  'conclusion': 'MOVE_TO_SRC_TESTS',
+                                  'access_boundary_evidence': 'crate contract'}]}))
+
+        record_attempt(4, 2)
+
+        def unrelated_edit(*args, **kwargs):
+            source.write_text('// unrelated edit\n' + source.read_text())
+            record_attempt(5, 3)
+            return {'inputs': {}, 'changes': {path: {}}, 'unresolved': [finding]}
+
+        with patch.object(pipeline, 'review_one', side_effect=unrelated_edit) as review:
+            pipeline._worker(session, worker, self.run, threading.Lock(), None, None, 'fix')
+            saved = pipeline.load_session(self.run)
+            pipeline._worker(saved, saved['workers'][0], self.run, threading.Lock(), None, None, 'fix')
+        review.assert_called_once()
+        self.assertEqual(saved['task_attempts'][path], 5)
+        self.assertEqual(saved['workers'][0]['pending'], [path])
+
     def test_worker_resolves_moved_pending_main_before_scan(self):
         import threading
         self.legacy(self.result())

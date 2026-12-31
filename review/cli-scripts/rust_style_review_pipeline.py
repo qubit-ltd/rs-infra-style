@@ -704,7 +704,7 @@ def _worker(session, worker, runtime, lock, model, env, mode):
                                     for item in previous_findings)
                 reason = '风格修复无进展' if repeated or worker.get('no_progress', {}).get(path) else '续审未收敛'
                 worker['errors'][path] = (f'{reason}：{path}；首次修正及 {max_attempts - 1} 次重试为调用上限；'
-                    f'机械诊断失效后的额外验收额度 {refresh_allowance} 次；显式恢复追加额度 {retry_allowance} 次；'
+                    f'根据新验收证据追加的额度 {refresh_allowance} 次；显式恢复追加额度 {retry_allowance} 次；'
                     f'仍有未解决项；规则与证据：{evidence}；审查记录：'
                     f'{worker.get("last_results", {}).get(path, runtime / "logs" / tree.name / "v3")}；'
                     '跨轮次与 resume 共用调用状态，保留任务与现场。'

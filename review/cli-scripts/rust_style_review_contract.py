@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections import Counter
 from pathlib import Path
 import tomllib
 
@@ -12,6 +13,43 @@ from rust_style_review_merge import regular_destination, safe_path
 CONTEXT_PROTOCOL = 2
 EXCEPTION_CONFIG = '.infra/style/exceptions.toml'
 COPYRIGHT_CONFIGS = ('.infra/style/copyright.toml', '.infra/style/analysis.toml')
+INLINE_TEST_RULES = {'TEST-001', 'TEST-002'}
+
+
+def pending_inline_test_moves(tree, path, logs, *, candidates=None):
+    """Reuse accepted classifications against the exact post-edit source."""
+    from rust_style_review_state import inline_test_ids
+
+    for artifact in sorted(logs.glob('task-*.accepted.json'), reverse=True):
+        if not regular_destination(logs.parent, artifact.relative_to(logs.parent).as_posix()):
+            continue
+        try:
+            report = json.loads(artifact.read_text())
+        except (OSError, ValueError):
+            continue
+        if report.get('main_file') == path and not report.get('org_repair'):
+            break
+    else:
+        return []
+    if (report.get('mode') != 'fix' or not (tree / path).is_file()
+            or not regular_destination(tree, path)
+            or not any(item['id'] in INLINE_TEST_RULES for item in report.get('findings', []))):
+        return []
+    digest = hashlib.sha256((tree / path).read_bytes()).hexdigest()
+    if (report.get('inputs', {}).get(path) or {}).get('digest') != digest:
+        return []
+    if candidates is None:
+        candidates = inline_test_ids(tree, path)
+    positions = [(name, int(line)) for candidate in candidates
+                 for _, name, line in [candidate.rsplit(':', 2)]]
+    current_count = Counter(name for name, _ in positions)
+    previous = [item for item in report['inline_tests'] if item['path'] == path]
+    previous_count = Counter(item['function'] for item in previous)
+    moves = {item['function']: item for item in previous
+             if item['conclusion'] in ('MOVE_TO_ROOT_TESTS', 'MOVE_TO_SRC_TESTS')
+             and previous_count[item['function']] == 1}
+    return [{**moves[name], 'line': line} for name, line in sorted(positions, key=lambda item: item[1])
+            if current_count[name] == 1 and name in moves]
 
 
 def project_context(tree, path):
@@ -127,7 +165,10 @@ def revalidation_contract(tree, path, worker, report):
             if coverage.get(check) == 'needs_semantic_review' and check not in errors:
                 semantic_rechecks.append(check)
     missing_read_correction = False
-    if previous and worker.get('errors', {}).get(path, '').startswith(('风格修复无进展：', '续审未收敛：')):
+    blocked = worker.get('errors', {}).get(path, '').startswith(('风格修复无进展：', '续审未收敛：'))
+    inline_test_retry = (blocked and bool(ids & INLINE_TEST_RULES) and bool(
+        pending_inline_test_moves(tree, path, tree.parent / 'logs' / tree.name / 'v3')))
+    if previous and blocked:
         try:
             artifact = Path(previous)
             runtime = tree.parent
@@ -155,8 +196,11 @@ def revalidation_contract(tree, path, worker, report):
         identity.append('missing-dependency-read-correction-v1')
     if semantic_rechecks:
         identity.append(['disappeared-machine-error-v1', sorted(semantic_rechecks)])
+    if inline_test_retry:
+        identity.append('targeted-inline-test-migration-v1')
     key = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
-    return key, bool(scope or missing_context or companion or missing_read_correction or semantic_rechecks)
+    return key, bool(scope or missing_context or companion or missing_read_correction
+                     or semantic_rechecks or inline_test_retry)
 
 
 WORKSPACE_ROUTING_TIMEOUT = 'workspace routing discovery timed out'
